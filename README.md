@@ -4,6 +4,8 @@
 
 [下载最新 Windows Setup](https://github.com/Cormor/SimRacingOverlay/releases/latest) · [版本记录](CHANGELOG.md) · [安装说明](docs/INSTALL.md)
 
+Windows VR 用户可在 **显示与连接 → VR 叠加** 启用 OpenXR 或 SteamVR 输出，详见 [VR 叠加](docs/VR.md)。
+
 ## 安装与使用
 
 1. 在 GitHub Release 的附件中下载 `SimRacingOverlay-<版本>-Setup.exe`。安装包包含所需运行环境，支持离线安装，可选安装目录。
@@ -66,8 +68,8 @@
 | ACR（Assetto Corsa Rally） | 从共享内存读取逐轮物理数据，支持本项目的轮胎与转向趋势显示。 |
 | F1 25 | 可接收 2025 格式的原生 UDP，读取逐轮滑移率、侧滑角、轮胎力和载荷。需要按下文配置 SimHub UDP 转发；辅助开启设置不等于 ABS / TC 正在触发。 |
 | iRacing | 直接只读接入本机 SDK 共享内存，读取基础仪表、踏板、车身运动和有效的 ABS 触发字段。缺少逐轮物理量时，用有效车身运动与转向输入估计裕度；原前后轴侧滑条可显示估计侧偏角。旗语及中文解释仅接受有效 SDK 数据。 |
+| Forza Horizon 6 | 可在「显示与连接」配置游戏直收并向 Pit House 转发，也可按环境使用现有旁路采集。 [接入方法](docs/FH6-TELEMETRY.md) |
 | SimHub 支持的其他游戏 | 本插件导出标准化数据。速度、挡位、转速、踏板和 G 力等以游戏实际提供为准；不提供的逐轮物理量不会被伪造，部分辅助不显示。 |
-| Forza Horizon 6 | 读取游戏 Data Out，提供车辆动态和手柄方向盘示意。 [接入方法](docs/FH6-TELEMETRY.md) |
 | DirectInput 方向盘、踏板、手刹 | 自动枚举，支持不同品牌和多个独立设备；学习轴行程 / 反向。仅测试了本地设备与模拟映射，不能保证所有驱动和设备。 |
 | 按钮 | 盘面分别定义实体位置；可录入或手动设置各位置的按钮编号，按盘面保存。 |
 | MOZA 灯色 | 可选只读观察器读取 Pit House / SimHub 已发送的已识别灯光协议；不是硬件灯光执行回执，也不修改方向盘灯光设置。其他型号回退到软件灯效。 |
@@ -91,12 +93,16 @@
 
 在管理窗口的「版本与更新」检查 GitHub 正式版本。应用先验证发行清单的签名，再核对下载文件的摘要。更新由用户确认，完整升级沿用原安装目录和共享配置。 [更新与本地扩展](docs/UPDATES.md)
 
-在 Windows「已安装的应用」中卸载 SimRacingOverlay，用户设置和布局留在共享配置目录。采集服务仅监听本机，遥测保留在本机。分享故障材料时，请先检查其中的设备名称、路径和遥测。
+在 Windows「已安装的应用」中卸载 SimRacingOverlay，用户设置和布局留在共享配置目录。采集服务仅监听本机，遥测保留在本机。公开预设不含个人设备映射和显示器 ID；运行状态写入安装目录的 `runtime`。分享故障材料时，请先检查其中的设备名称、路径和遥测。
 
 ## 支持开发与源码
 
 管理窗口侧栏的「支持开发」提供自愿支持入口。 [支持开发](docs/SUPPORT-DEVELOPMENT.md)
 
+## 需求与设计文档
+
+[运行架构](docs/ARCHITECTURE.md) · [管理窗口任务与交互（D4）](docs/UX-D4.md) · [UI 设计依据](docs/UI-BASIS.md) · [托盘与窗口交互](docs/WINDOW-INTERACTION.md)
+
 [构建说明](docs/BUILD.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-自研部分采用 **Non-Commercial Source-Available License 1.0**，允许个人非商业使用，商业使用须获得授权。 [许可证](LICENSE) · [商业授权](COMMERCIAL-LICENSE.md)
+自研部分采用 **Non-Commercial Source-Available License 1.0**，允许个人非商业使用，商业使用须获得授权；这不是 OSI 开源许可证。 [许可证](LICENSE) · [商业授权](COMMERCIAL-LICENSE.md)

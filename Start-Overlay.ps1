@@ -1,4 +1,4 @@
-﻿param([switch]$FromSimHub,[switch]$FromHost,[switch]$NoDesktop,[switch]$OpenLayout,[switch]$OpenManager)
+﻿param([switch]$FromSimHub,[switch]$FromHost,[switch]$NoDesktop,[switch]$OpenLayout,[switch]$OpenManager,[switch]$NoActivate)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'tools\Lifecycle.ps1')
 $root=[OverlayLifecyclePaths]::Canonical($PSScriptRoot)
@@ -11,7 +11,7 @@ try {
  $dataRoot=Initialize-OverlayProfile $root @($root)
  $paused=Join-Path $dataRoot 'runtime\autostart.paused'
  if(($FromSimHub -or $FromHost) -and (Test-Path -LiteralPath $paused)){@{ok=$true;state='paused';root=$root}|ConvertTo-Json -Compress;return}
- if(!$FromSimHub -and !$FromHost -and (Test-Path -LiteralPath $paused)){Remove-Item -LiteralPath $paused}
+ if(!$FromSimHub -and !$FromHost -and !$NoActivate -and (Test-Path -LiteralPath $paused)){Remove-Item -LiteralPath $paused}
  $cfg=Read-OverlaySettings $dataRoot;$port=[int]$cfg.httpPort
  $bridge=Join-Path $root 'runtime\SimRacingBridge.exe';$existing=@(Get-OverlayProcesses $root 'bridge')
  $listeners=@(Get-OverlayListener $port);$ownedPids=@($existing.ProcessId)
@@ -40,7 +40,7 @@ try {
   $requestFile=Join-Path $root 'runtime\desktop-control.json';$resultFile=Join-Path $root 'runtime\desktop-control-result.json'
   $requestId=[Guid]::NewGuid().ToString('N')
   try{
-   Write-OverlayJson $requestFile @{id=$requestId;session=$desktopControl.session;pid=$desktopId;action=$(if($OpenLayout){'open-layout'}else{'open-manager'});expiresAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+5000}
+   Write-OverlayJson $requestFile @{id=$requestId;session=$desktopControl.session;pid=$desktopId;action=$(if($OpenLayout){'open-layout'}else{'open-manager'});activate=(!$OpenManager -or !$NoActivate);expiresAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+5000}
    $clock=[Diagnostics.Stopwatch]::StartNew()
    do{
     try{$result=Get-Content -Encoding UTF8 -LiteralPath $resultFile -Raw|ConvertFrom-Json}catch{$result=$null}

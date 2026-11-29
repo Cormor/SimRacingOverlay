@@ -33,18 +33,19 @@
    gain:clamp(elasticity),margin:clamp(elasticity),overrun:elasticity<0?weight*(-elasticity)/(1-elasticity):0};
  }
  class Estimator {
-  constructor(){this.body=new Chassis.Observer();this.legacyBody=new LegacyChassis.Observer();this.bodyProfile=null;this.reset();}
+  constructor(){this.body=new Chassis.Observer();this.legacyBody=new LegacyChassis.Observer();this.feedbackBody=new Chassis.SlipFeedbackObserver();this.bodyProfile=null;this.reset();}
   reset(){this.body?.resetTransient();this.legacyBody?.resetTransient();this.history=Array.from({length:4},()=>[]);this.steeringHistory=[];this.lateralResponse=Array(4).fill(null);this.last=null;}
-  pause(){this.reset();this.body?.reset();this.legacyBody?.reset();this.bodyProfile=null;}
+  pause(){this.reset();this.body?.reset();this.legacyBody?.reset();this.feedbackBody.reset();this.bodyProfile=null;}
   update(s,now,unloaded,steering,loadKnown){
    if(this.last!==null&&(now<=this.last||now-this.last>WINDOW_MS))this.reset();this.last=now;
    const g=s.game,speed=Math.abs(g.speedKmh||0)/3.6,rest=speed===0,motion=smooth(speed/3),loadAt=i=>Array.isArray(loadKnown)?!!loadKnown[i]:!!loadKnown;
    // Versioned input contract supplied by an adapter, never inferred from a game name.
    // Existing streams retain the exact pre-DeepSeek observer; the adaptive
    // profile adds learned steering geometry without changing native tyre paths.
-   const profile=g.capabilities?.kinematicsProfile==='adaptive-steering-v1'?'adaptive-steering-v1':'neutral-v15';
-   if(profile!==this.bodyProfile){this.body.reset();this.legacyBody.reset();this.bodyProfile=profile;}
-   const vehicle=(profile==='adaptive-steering-v1'?this.body:this.legacyBody).update(g,now);
+   const profile=g.capabilities?.normalizedSlip===true?Chassis.SLIP_FEEDBACK:g.capabilities?.kinematicsProfile==='adaptive-steering-v1'?'adaptive-steering-v1':'neutral-v15';
+   if(profile!==this.bodyProfile){this.body.reset();this.legacyBody.reset();this.feedbackBody.reset();this.bodyProfile=profile;}
+   const observer=profile===Chassis.SLIP_FEEDBACK?this.feedbackBody:profile==='adaptive-steering-v1'?this.body:this.legacyBody;
+   const vehicle=observer.update(g,now,unloaded);
    const roadAngle=finite(steering?.wheel)?steering.wheel*Math.PI/180:null;
    this.steeringHistory=this.steeringHistory.filter(p=>now-p.time<=WINDOW_MS);
    if(roadAngle!==null)this.steeringHistory.push({time:now,angle:roadAngle});else this.steeringHistory=[];

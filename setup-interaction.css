@@ -1,12 +1,20 @@
-/* D4 device input: one scrollable task area and a persistent save owner. */
-html:has(body.device-setup){height:100%;overflow:hidden}
-body.settings-embedded.device-setup{height:100dvh;min-height:0;overflow:hidden}
-body.device-setup main.device-shell{display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:100%;height:100%;max-width:1100px;padding:0;overflow:hidden}
+/* The device panel shares one form and submit bar across both host routes. */
+body.standalone-device { display: block; }
+.device-shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-width: 0;
+  margin: 0 auto;
+}
+.standalone-device .device-shell { max-width: 1100px; }
 .device-heading{padding:24px 24px 8px}
 .device-heading h1{margin-bottom:8px}
 .device-heading p{margin:0}
 .device-content{overflow:auto;min-height:0;padding:16px 24px 24px;scroll-padding:16px;overscroll-behavior:contain}
-.device-content .card:last-child{margin-bottom:0}
+.device-content{display:grid;align-content:start;gap:var(--space-4)}
+.device-content .row{display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap;margin-block:var(--space-3)}
+.device-content .select-holder{min-width:min(220px,100%)}
 .live-inputs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:0}
 .live-inputs dt{color:var(--text-muted);font-size:14px;margin-bottom:4px}
 .live-inputs dd{margin:0;display:flex;flex-direction:column;gap:4px}
@@ -27,7 +35,7 @@ body.device-setup main.device-shell{display:grid;grid-template-rows:auto minmax(
 .axis-sample{grid-column:1/-1;font-family:var(--font-mono);font-size:14px}
 .advanced-device>.lx-disclosure{width:100%;text-align:left}
 .advanced-device>.lx-disclosure+div{padding-top:16px}
-.device-save-bar{display:flex;align-items:center;gap:12px;padding:16px 24px;border-top:1px solid var(--border);background:var(--surface);min-width:0}
+.device-save-bar{display:flex;align-items:center;gap:12px;margin:0;padding:12px 24px;border-top:1px solid var(--border);background:var(--surface);min-width:0}
 .device-save-state{flex:1;min-width:0;overflow-wrap:anywhere}
 .device-save-state p{margin:0}
 .device-save-state .lx-status{border:0;background:none;padding:0;font-size:14px}
@@ -45,5 +53,3 @@ body.device-setup main.device-shell{display:grid;grid-template-rows:auto minmax(
  .device-save-state{flex-basis:100%}
  .device-save-bar>#save{margin-left:auto}
 }
-
-.device-setup.embedded-device .device-heading h1{display:none}

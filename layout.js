@@ -51,9 +51,9 @@
  function setDesktopStage(s){const next=s?validStage(s):null;if(JSON.stringify(next)!==JSON.stringify(desktopStage)){desktopStage=next;changed();}}
  function set(v){const next=clean(v);if(JSON.stringify(next)!==JSON.stringify(layout)){layout=next;changed();}}
  function get(){return clone({...layout,stage:stage()});}
- function corners(d,c){const [x,y,w,h]=d.bounds,cx=x+w/2+c.x,cy=y+h/2+c.y,a=c.rotation*Math.PI/180,co=Math.cos(a),si=Math.sin(a);return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>({x:cx+u*w*c.sx/2*co-v*h*c.sy/2*si,y:cy+u*w*c.sx/2*si+v*h*c.sy/2*co}));}
- function box(d,c){const p=corners(d,c),xs=p.map(p=>p.x),ys=p.map(p=>p.y);return {x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};}
- function bounds(ids,value=layout){const boxes=ids.filter(id=>byId.has(id)).map(id=>box(byId.get(id),value.controls[id]));if(!boxes.length)return null;const x=Math.min(...boxes.map(b=>b.x)),y=Math.min(...boxes.map(b=>b.y));return {x,y,w:Math.max(...boxes.map(b=>b.x+b.w))-x,h:Math.max(...boxes.map(b=>b.y+b.h))-y};}
+ function corners(d,c,padding=0){const [x,y,w,h]=d.bounds,cx=x+w/2+c.x,cy=y+h/2+c.y,a=c.rotation*Math.PI/180,co=Math.cos(a),si=Math.sin(a);return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>({x:cx+u*(w/2+padding)*c.sx*co-v*(h/2+padding)*c.sy*si,y:cy+u*(w/2+padding)*c.sx*si+v*(h/2+padding)*c.sy*co}));}
+ function box(d,c,padding=0){const p=corners(d,c,padding),xs=p.map(p=>p.x),ys=p.map(p=>p.y);return {x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};}
+ function bounds(ids,value=layout,padding=0){const boxes=ids.filter(id=>byId.has(id)).map(id=>box(byId.get(id),value.controls[id],padding));if(!boxes.length)return null;const x=Math.min(...boxes.map(b=>b.x)),y=Math.min(...boxes.map(b=>b.y));return {x,y,w:Math.max(...boxes.map(b=>b.x+b.w))-x,h:Math.max(...boxes.map(b=>b.y+b.h))-y};}
  function viewport(){const s=stage();return {x:-s.originX/s.scale,y:-s.originY/s.scale,w:s.width/s.scale,h:s.height/s.scale};}
  // Fit only on an explicit editor action; painting must never alter saved geometry.
  function fit(d,c){const b=box(d,c),v=viewport(),dx=b.w>v.w?v.x+v.w/2-b.x-b.w/2:clamp(0,v.x+10-b.x,v.x+v.w-10-b.x-b.w),dy=b.h>v.h?v.y+v.h/2-b.y-b.h/2:clamp(0,v.y+10-b.y,v.y+v.h-10-b.y-b.h);return {...c,x:c.x+dx,y:c.y+dy};}

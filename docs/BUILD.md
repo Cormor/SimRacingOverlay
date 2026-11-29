@@ -43,15 +43,26 @@ python -m PyInstaller --clean --onefile --noconsole --name MozaLedObserver --dis
 
 1.3.0 的打包脚本会额外生成清单中的 `*.wheel.json` 与相应校验行，上传脚本将这些文件与主包一起上传到同一版本草稿。`wheel-packs/` 中的官方源素材及盘面数据和 `assets/wheel-packs/` 下载缓存均不进入主程序 ZIP；发布前核对包内默认只有原款。Windows界面验收可将独立盘面JSON作为显式输入，参见 [WHEEL-FACES.md](WHEEL-FACES.md)。
 
-当前源码为1.4.1；提交到分支不会自动发布Release。云端打包仅由workflow_dispatch指定匹配的草稿Release触发。此构建流程已按源码审查更新，本次源码提交没有运行新的云端打包任务。
+当前源码版本以 `VERSION` 为准；提交到分支不会自动发布 Release。云端打包仅由workflow_dispatch指定匹配的草稿Release触发。此构建流程已按源码审查更新，本次源码提交没有运行新的云端打包任务。
 
 
 ## Windows 正式安装版
 
-日常安装使用 `SimRacingOverlay-1.4.1-Setup.exe`。构建步骤见 [INSTALL.md](INSTALL.md)：先运行 `tools/build.ps1` 生成 Bridge、Launcher 和预编译生命周期 DLL，再用 `tools/package-app.py` 生成不含用户状态的运行目录，最后由 `tools/build-installer.ps1` 生成自包含 Windows 安装程序。运行版不依赖源码目录、开发工具或临时编译。
+日常安装使用 `SimRacingOverlay-<版本>-Setup.exe`。构建步骤见 [INSTALL.md](INSTALL.md)：先运行 `tools/build.ps1` 生成 Bridge、Launcher 和预编译生命周期 DLL，再用 `tools/package-app.py` 生成不含用户状态的运行目录，最后由 `tools/build-installer.ps1` 生成自包含 Windows 安装程序。运行版不依赖源码目录、开发工具或临时编译。
 
 开始菜单直接启动带应用图标的 WinExe，并打开管理窗口；已删除重复的 `Start.cmd` 与 `Setup.ps1` 手动入口。主程序保留既有设置、布局与下载盘面。旧 `Install.ps1` 是历史便携包的集成安装入口，不进入新的应用安装载荷；新安装程序不自动修改 OBS 或 SimHub。
 
 需要明确调试源码时，在所选源码工作树显式调用 `Start-Overlay.ps1 -OpenManager`，结束时调用同树 `Stop-Overlay.ps1`。这些脚本也是 Launcher、OBS 和 SimHub 的内部依赖，继续保留；源码研究运行与正式安装的数据各按明确根目录归属，不自动复制或同步。
 
 发布工作流同时生成便携 ZIP 和 Setup EXE；修改工作流并不代表已执行云端构建或发布。
+
+
+## 更新应用图标
+
+编辑 `assets/app-icon.svg` 后，用本项目已配置的 Electron 运行 `tools/build-app-icon.cjs`，生成包含 16 至 256 像素各档的 `assets/app.ico`。Windows 启动器、安装器和卸载器编译入这份 ICO，任务栏与开始菜单也直接引用它。浏览器图标与管理窗口标题栏读 SVG。
+
+```powershell
+.\runtime\electron\electron.exe .\tools\build-app-icon.cjs
+```
+
+图标更新随源码中的 SVG 和 ICO 一起交付。重新构建启动器及安装包后，从正式入口核对管理窗口、任务栏和开始菜单显示一致。

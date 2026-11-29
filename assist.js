@@ -230,7 +230,8 @@
    if(steering){steering.trend=null;steering.gripAssessment='unavailable';steering.unloaded=unloaded.some(Boolean);}
    // Physics derivatives use the producer clock; arrival time only owns freshness/UI.
    const grip=this.grip.update(s,Number.isFinite(g.sampleTime)?g.sampleTime:now,unloaded,steering,loadKnownWheels);
-   const lateralSlip=this.lateralSlip.update(g,unloaded,loadKnownWheels);
+   const lateralSlip=this.lateralSlip.update(g,unloaded,loadKnownWheels).map((value,i)=>
+    value??(unloaded[i]?null:grip.vehicleResponse?.lateralRemaining?.[i]??null));
    const frontResponse=this.frontSteeringResponse.update(g,raw,unloaded,s.handbrake,now);
    if(steering)steering.gripAssessment=grip.available?'estimated':grip.reason;
    const feedback=this.feedback.update(s,Number.isFinite(g.sampleTime)?g.sampleTime:now,unloaded,steering,loadKnownWheels,grip.vehicleResponse,now);
@@ -240,12 +241,17 @@
    let decel=null;
    if(Number.isFinite(g.sampleTime)&&Number.isFinite(g.speedKmh)){
     const t=g.sampleTime;
-    if(this.samples.length&&(t<=this.samples.at(-1).t||t-this.samples.at(-1).t>250))this.samples=[];
-    this.samples.push({t,v:g.speedKmh/3.6});this.samples=this.samples.filter(x=>t-x.t<=100);
-    const span=t-this.samples[0].t;
-    if(span>=40&&this.samples.length>=2){
-     const mt=this.samples.reduce((a,x)=>a+(x.t-t)/1000,0)/this.samples.length,mv=this.samples.reduce((a,x)=>a+x.v,0)/this.samples.length;
-     let numerator=0,denominator=0;for(const x of this.samples){const dt=(x.t-t)/1000-mt;numerator+=dt*(x.v-mv);denominator+=dt*dt;}
+    const previous=this.samples.at(-1),gap=previous?t-previous.t:0;
+    if(previous&&(gap<=0||gap>250))this.samples=[];
+    const current={t,v:g.speedKmh/3.6};
+    this.samples.push(current);this.samples=this.samples.filter(x=>t-x.t<=100);
+    // A sparse source may keep the same speed derivative across one supported
+    // gap, only when the ordinary window has no usable pair.
+    const samples=this.samples.length===1&&g.capabilities?.decelerationSampleGapMs===150&&gap>100&&gap<=150?[previous,current]:this.samples;
+    const span=t-samples[0].t;
+    if(span>=40&&samples.length>=2){
+     const mt=samples.reduce((a,x)=>a+(x.t-t)/1000,0)/samples.length,mv=samples.reduce((a,x)=>a+x.v,0)/samples.length;
+     let numerator=0,denominator=0;for(const x of samples){const dt=(x.t-t)/1000-mt;numerator+=dt*(x.v-mv);denominator+=dt*dt;}
      const value=-numerator/denominator/9.80665;
      if(Number.isFinite(value)&&Math.abs(value)<10){this.filtered.decel=value;if(g.brake>.05&&g.speedKmh>5)decel=this.filtered.decel;}
     }

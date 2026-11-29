@@ -1,6 +1,7 @@
 'use strict';
 const canvas=document.getElementById('overlay'),nativeContext=canvas.getContext('2d');
-let ctx=typeof OpacityPaint!=='undefined'?OpacityPaint.wrap(nativeContext,kind=>layout.drawOpacity?.(kind)??1):nativeContext;
+const hudContext=target=>typeof OpacityPaint!=='undefined'?OpacityPaint.wrap(target,kind=>layout.drawOpacity?.(kind)??1):target;
+let ctx=hudContext(nativeContext);
 let image=new Image();image.src='assets/wheel.png';
 const originalWheelImage=image;
 let roundWheelBitmap=null;
@@ -16,7 +17,7 @@ function wheelImage(){
 }
 
 // Exactly two current-face layers; the unstyled source bitmap still serves the editor ghost.
-const wheelLayers={photo:{},lights:{}};
+const wheelLayers={photo:{},lights:{}},vrWheelLayers={photo:{},lights:{}};
 const wheelFaceStats={builds:0,reuses:0,photo:{builds:0,reuses:0,totalMs:0,maxMs:0,pixels:0},lights:{builds:0,reuses:0,totalMs:0,maxMs:0,pixels:0}};
 function wheelDensity(){
  const t=ctx.getTransform?.();if(!t)return null;
@@ -28,7 +29,7 @@ function wheelDensity(){
 }
 function paintWheelLayer(kind,key,density,draw){
  if(previewDrawing){draw();return;}
- const layer=wheelLayers[kind],stats=wheelFaceStats[kind],w=Math.ceil(1315*density),h=Math.ceil(1197*density);
+ const layer=(vrDrawing?vrWheelLayers:wheelLayers)[kind],stats=wheelFaceStats[kind],w=Math.ceil(1315*density),h=Math.ceil(1197*density);
  if(!(density>0)||w*h>8*1024*1024||typeof document.createElement!=='function'){draw();return;}
  const style=layout.drawOpacity?.('image')+':'+(kind==='lights'?layout.drawOpacity?.('text'):'');key+=':'+style;
  if(!layer.bitmap||layer.key!==key||layer.density!==density){
@@ -42,10 +43,10 @@ function paintWheelLayer(kind,key,density,draw){
   const elapsed=performance.now()-started;stats.totalMs+=elapsed;stats.maxMs=Math.max(stats.maxMs,elapsed);
  }else{stats.reuses++;wheelFaceStats.reuses++;}
  // Per-command image/text opacity is already baked, so composite only once.
- nativeContext.drawImage(layer.bitmap,0,0,1315,1197);
+ (vrDrawing?.native||nativeContext).drawImage(layer.bitmap,0,0,1315,1197);
 }
 const params=new URLSearchParams(location.search),demo=params.get('demo')==='1',qa=params.get('qa')==='1';
-let paintScale=1,previewDrawing=false,activeComponentTokens=null,activeComponentAssistance='none';
+let paintScale=1,previewDrawing=false,vrDrawing=false,activeComponentTokens=null,activeComponentAssistance='none';
 let state={connected:false},angle=0,qaClock=null;
 let layoutStamp=null,inputButtonsStamp='';
 function notifyEditorState(){
@@ -427,12 +428,34 @@ function lockSurround(bx,tx,zero){
  ctx.beginPath();for(const x of [left,right])for(const y of [top,bottom]){const dx=x===left?1:-1,dy=y===top?1:-1;ctx.moveTo(x,y+dy*19);ctx.lineTo(x,y);ctx.lineTo(x+dx*17,y);}ctx.stroke();
 }
 function advanceWheelLock(s,online,a,i,now){
- const w=s.game?.wheels?.[i],nativeRatio=Number.isFinite(w?.ratio),valid=online&&s.game?.available&&s.game.paused!==true&&s.game.inMenu!==true&&nativeRatio;
+ const g=s.game,w=g?.wheels?.[i],lock=lockState[i];
+ const valid=online&&g?.available&&g.paused!==true&&g.inMenu!==true;
  const airborne=a.fresh&&a.unloaded?.[i];
- if(airborne){lockState[i].since=0;lockState[i].until=0;}
+ const braking=valid&&!airborne&&Math.abs(g.speedKmh)>=10&&g.brake>.15;
+ const horizon=g?.capabilities?.normalizedSlip===true&&!Number.isFinite(w?.ratio);
+ if(horizon){
+  const stamp=g.sampleTime,key=g.streamEpoch+':'+g.carModel;
+  const contact=Number.isFinite(w?.suspensionTravelRaw)&&w.suspensionTravelRaw>0;
+  const candidate=braking&&contact&&Number.isFinite(stamp)&&
+   w.normalizedSlip?.longitudinal< -1&&Number.isFinite(w.omega)&&Math.abs(w.omega)<2.5;
+  if(lock.horizonKey!==key||!braking||!contact){
+   lock.since=0;lock.until=0;lock.horizonKey=key;lock.horizonLast=null;lock.horizonFirst=null;
+  }
+  if(!candidate){lock.horizonLast=null;lock.horizonFirst=null;return;}
+  if(stamp===lock.horizonLast)return;
+  const gap=stamp-lock.horizonLast;
+  if(lock.horizonLast===null||gap<=0||gap>150)lock.horizonFirst=stamp;
+  lock.horizonLast=stamp;
+  if(stamp-lock.horizonFirst>=80)lock.until=now+300;
+  return;
+ }
+ if(lock.horizonKey!==undefined){
+  delete lock.horizonKey;lock.since=0;lock.until=0;
+ }
+ if(airborne){lock.since=0;lock.until=0;}
  const stoppedRolling=Number.isFinite(w?.omega)?Math.abs(w.omega)<2.5:Number.isFinite(w?.speedMs)&&Math.abs(w.speedMs)<.75;
- const candidate=valid&&!airborne&&Math.abs(s.game.speedKmh)>=10&&s.game.brake>.15&&w.ratio<=-.8&&stoppedRolling;
- if(candidate){if(!lockState[i].since)lockState[i].since=now;if(now-lockState[i].since>=80)lockState[i].until=now+300;}else lockState[i].since=0;
+ const candidate=braking&&Number.isFinite(w?.ratio)&&w.ratio<=-.8&&stoppedRolling;
+ if(candidate){if(!lock.since)lock.since=now;if(now-lock.since>=80)lock.until=now+300;}else lock.since=0;
 }
 function wheelSlip(s,online,a=assistView,only=null,advance=true,at=performance.now(),locks=lockState){
  const wheels=s.game?.wheels||[],now=at;
@@ -678,7 +701,7 @@ function prepareScene(now,preview=null){
  const sceneFrames=preview?{}:componentRenderer?.prepare(input,reducedComponentMotion?.matches===true||document.hidden)||{};
  if(!preview)componentFrames=sceneFrames;
  const rawGroups=[];
- const sceneGroup=(id,draw)=>{const definition=layout.byId?.get(id);if(!definition)return;rawGroups.push({id,bounds:definition.bounds,draw});layout.group(id,()=>paintRegisteredComponent(componentRenderer,id,ctx,definition.bounds,draw,sceneFrames,paintScale,false));};
+ const sceneGroup=(id,draw)=>{const definition=layout.byId?.get(id);if(!definition)return;rawGroups.push({id,bounds:definition.bounds,draw});layout.group(id,()=>paintRegisteredComponent(componentRenderer,id,ctx,definition.bounds,draw,sceneFrames,vrDrawing?vrDrawing.scale:paintScale,false));};
  const retained=params.get('edit')==='1'?null:componentPaint;
  sceneGroup('brake',()=>bar(70,s.brake,UI.colors.brake,'刹车',Number.isFinite(s.brake),presented.brake,'brake'));
  sceneGroup('throttle',()=>bar(930,s.throttle,UI.colors.throttle,'油门',Number.isFinite(s.throttle),presented.drive,'throttle'));
@@ -811,6 +834,29 @@ function render(at=performance.now()){
   window.dispatchEvent?.(new Event('overlay-frame'));
  }
 }
+// Repaint the prepared layers into the VR viewport. The screen canvas may
+// clip components at monitor edges and retains only its own damaged regions.
+let vrSurface=null,vrContext=null,vrNative=null;
+window.paintVrHud=(size)=>{
+ const jobs=preparedScene?.jobs;
+ if(!jobs?.length)return null;
+ const controls=Object.fromEntries(jobs.map(({id,c})=>[id,c]));
+ const bounds=layout.bounds(Object.keys(controls),{controls},48);
+ if(!bounds?.w||!bounds?.h)return null;
+ if(!vrSurface){
+  vrSurface=document.createElement('canvas');vrSurface.width=vrSurface.height=size;
+  vrNative=vrSurface.getContext('2d',{willReadFrequently:true});vrContext=hudContext(vrNative);
+ }
+ const scale=(size-16)/Math.max(bounds.w,bounds.h);
+ const previous=ctx;ctx=vrContext;vrDrawing={scale,native:vrNative};
+ ctx.save();
+ try{
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,size,size);
+  ctx.setTransform(scale,0,0,scale,size/2-(bounds.x+bounds.w/2)*scale,size/2-(bounds.y+bounds.h/2)*scale);
+  for(const {paint} of jobs)paint(ctx);
+  return ctx.getImageData(0,0,size,size).data.buffer;
+ }finally{ctx.restore();ctx=previous;vrDrawing=false;}
+};
 function queueScene(now=performance.now()){
  prepareScene(now);
  if(!qa&&typeof clearTimeout==='function'){

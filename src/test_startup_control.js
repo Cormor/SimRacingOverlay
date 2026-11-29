@@ -12,7 +12,7 @@ function fixture(){
  }
  function window(loading=false){return {webContents:contents(loading),destroyed:false,minimized:false,isDestroyed(){return this.destroyed;},isMinimized(){return this.minimized;},restore(){this.minimized=false;calls.push('restore');},show(){calls.push('show');},focus(){calls.push('focus');}};}
  const hud=window();hud.webContents.url='http://test/';
- const context=vm.createContext({setTimeout,clearTimeout,Date,Error,Promise,manager:null,win:hud,managerUrl:'http://test/manager.html',directEditor:{active:false},reportError:e=>errors.push(e.message)});
+ const context=vm.createContext({setTimeout,clearTimeout,Date,Error,Promise,manager:null,win:hud,hudNavigating:false,quitting:false,managerUrl:'http://test/manager.html',directEditor:{active:false},reportError:e=>errors.push(e.message)});
  vm.runInContext(functions+';globalThis.open=openManager;',context);
  return {context,hud,window,calls,errors};
 }

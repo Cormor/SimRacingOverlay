@@ -135,6 +135,69 @@ class TestSimHubTelemetry {
   var nativeRestart=Map(json,nativeFrames.Observe(f1Input,5020,12020,"probe:8888"));
   Check((bool)nativeRestart["available"]&&!object.Equals(nativeStart["streamEpoch"],nativeRestart["streamEpoch"])&&
    Convert.ToInt32(nativeRestart["nativePacket"])==6,"a second coherent forward frame establishes a new same-identity epoch.");
+  var horizonFrames=new SimHubTelemetry.FrameCache();
+  var fh=new Dictionary<string,object>{{"before",uint.MaxValue-10},{"frame",uint.MaxValue-10},{"active",1},{"car",3434},
+   {"speed",42.5},{"rpm",5000.0},{"maxRpm",8000.0},{"gear",6},{"displayGear","6"},{"gas",255},{"brake",127},
+   {"acceleration",new object[]{9.80665,0.0,-9.80665}},{"longitudinal",new object[]{.2,-1.4,.1,0}},
+   {"lateral",new object[]{.6,-1.2,null,0}},{"combined",new object[]{.62,1.84,.1,0}},
+   {"omega",new object[]{47,3,-5,0}},{"suspensionMeters",new object[]{.01,.03,.02,-.04}}};
+  var fhFeed=new Dictionary<string,object>{{"GameRunning",true},{"GameName","FH6"},{"NewData",new Dictionary<string,object>()},
+   {"HorizonDataOut",fh}};
+  var hStart=Map(json,horizonFrames.Observe(fhFeed,18000,22000,"probe:8888"));
+  Check(Convert.ToDouble(hStart["speedKmh"])==153&&Convert.ToInt32(hStart["gear"])==6,
+   "Horizon native speed and gear units");
+  var corner=(Dictionary<string,object>)((System.Collections.IList)hStart["wheels"])[1];
+  var slip=(Dictionary<string,object>)corner["normalizedSlip"];
+  var status=(Dictionary<string,object>)hStart["statuses"];
+  Check(Convert.ToDouble(slip["lateral"])==-1.2&&corner["ratio"]==null&&corner["angle"]==null&&
+   corner["load"]==null&&status["tcActive"]==null,"Horizon slip is not a physical angle, ratio, load or active aid state");
+  fh["frame"]=5;
+  Check(horizonFrames.Observe(fhFeed,18010,22010,"probe:8888")==null,"mixed Horizon snapshots are rejected");
+  fh["before"]=5;fh["suspensionMeters"]=new object[]{.01,.031,.02,-.04};
+  var hWrap=Map(json,horizonFrames.Observe(fhFeed,18016,22016,"probe:8888"));
+  Check(Convert.ToInt64(hWrap["sampleTime"])==16&&object.Equals(hWrap["streamEpoch"],hStart["streamEpoch"]),
+   "Horizon treats uint32 wrap as continuous producer time");
+  Check(horizonFrames.Observe(fhFeed,18900,22900,"probe:8888")==null&&!((bool)Map(json,horizonFrames.Current(19016))["available"]),
+   "duplicate native Horizon frame cannot renew freshness");
+  var staleGeneric=new Dictionary<string,object>{{"GameRunning",true},{"GameName","FH6"},{"FrameTimeUTC","2026-11-17T00:00:01Z"},
+   {"NewData",new Dictionary<string,object>{{"SpeedKmh",155}}}};
+  Check(horizonFrames.Observe(staleGeneric,19020,23000,"api:8888")==null,"generic stream cannot renew the same detected Horizon session");
+  fhFeed["GamePaused"]=true;
+  Check(!((bool)Map(json,horizonFrames.Observe(fhFeed,19030,23010,"probe:8888"))["available"]),"pause withdraws Horizon data");
+  fhFeed["GamePaused"]=false;fh["before"]=22;fh["frame"]=22;fh["speed"]=0;
+  var hPark=Map(json,horizonFrames.Observe(fhFeed,19040,23020,"probe:8888"));
+  Check(Convert.ToDouble(hPark["speedKmh"])==0&&!object.Equals(hPark["streamEpoch"],hWrap["streamEpoch"]),
+   "coherent driving resumes with valid zero speed and a new continuity epoch");
+  fh["car"]=3435;fh["before"]=1;fh["frame"]=1;
+  var hChanged=Map(json,horizonFrames.Observe(fhFeed,19050,23030,"probe:8888"));
+  Check((string)hChanged["carModel"]=="Car_3435"&&!object.Equals(hChanged["streamEpoch"],hPark["streamEpoch"]),
+   "car change resets Horizon continuity");
+  var hChangedCorner=(Dictionary<string,object>)((System.Collections.IList)hChanged["wheels"])[0];
+  Check(hChangedCorner["shockDeflectionM"]==null&&hChangedCorner["shockVelocityMs"]==null,
+   "Horizon keeps contact deflection unknown before observing full extension");
+  fh["before"]=41;fh["frame"]=41;
+  fh["suspension"]=new object[]{0,.2,.5,.6};
+  fh["suspensionMeters"]=new object[]{-.017,.03,.02,-.04};
+  var hExtended=Map(json,horizonFrames.Observe(fhFeed,19090,23070,"probe:8888"));
+  var hExtendedWheels=(System.Collections.IList)hExtended["wheels"];
+  Check(Convert.ToDouble(((Dictionary<string,object>)hExtendedWheels[0])["shockDeflectionM"])==0&&
+   ((Dictionary<string,object>)hExtendedWheels[1])["shockDeflectionM"]==null,
+   "measured zero belongs only to the corner at full extension");
+  fh["before"]=81;fh["frame"]=81;
+  fh["suspension"]=new object[]{.2,.2,.5,.6};
+  fh["suspensionMeters"]=new object[]{-.007,.03,.02,-.04};
+  var hCompressed=Map(json,horizonFrames.Observe(fhFeed,19130,23110,"probe:8888"));
+  var hCompressedCorner=(Dictionary<string,object>)((System.Collections.IList)hCompressed["wheels"])[0];
+  Check(Math.Abs(Convert.ToDouble(hCompressedCorner["shockDeflectionM"])-.01)<1e-9&&
+   Math.Abs(Convert.ToDouble(hCompressedCorner["shockVelocityMs"])-.25)<1e-9,
+   "measured deflection and shock velocity are in metres and metres per second");
+  fh["car"]=3436;fh["before"]=1;fh["frame"]=1;
+  var hReset=Map(json,horizonFrames.Observe(fhFeed,19140,23120,"probe:8888"));
+  Check(((Dictionary<string,object>)((System.Collections.IList)hReset["wheels"])[0])["shockDeflectionM"]==null,
+   "Horizon full-extension calibration never crosses car changes");
+
+  staleGeneric["GameName"]="OtherGame";
+  Check((bool)Map(json,horizonFrames.Observe(staleGeneric,19150,23130,"api:8888"))["available"],"changing game preserves the generic backup");
   using(var oldPort=new Endpoint(41))
   using(var newPort=new Endpoint(72)){
    int selected=oldPort.Port;

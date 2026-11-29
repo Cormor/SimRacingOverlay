@@ -1,21 +1,1042 @@
-<!doctype html><html lang="zh-CN" data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SimRacingOverlay · 管理窗口</title>
-<link rel="stylesheet" href="ui-tokens.css"><link rel="stylesheet" href="ui-foundation.css"><!-- Vendor: SoftwareCompany/design/materials.css 2.3; native semantic fill + local physical ring cache; see docs/UI-MATERIAL-RUNTIME.md. --><link rel="stylesheet" href="ui-materials.css"><link rel="stylesheet" href="manager.css"><link rel="stylesheet" href="ui-interaction.css">
-<header class="lx-window-bar app-title"><strong><span class="brand">SRO</span> SimRacingOverlay</strong><span id="windowSubtitle">管理窗口</span><div class="lx-window-actions"><button class="lx-window-button" id="minimize" data-tooltip="最小化" aria-label="最小化"></button><button class="lx-window-button" id="maximize" data-tooltip="最大化" aria-label="最大化"></button><button class="lx-window-button lx-window-button--close" id="close" data-tooltip="关闭管理窗口" aria-label="关闭管理窗口"></button></div></header>
-<div class="app-body"><nav class="app-nav lx-nav" aria-label="主要导航"><p class="nav-group-label">驾驶画面</p><button class="lx-nav-item" data-page="overview"><span class="nav-icon" data-icon="overview" aria-hidden="true"></span><span class="nav-label">概览</span></button><button class="lx-nav-item" data-page="layout"><span class="nav-icon" data-icon="layout" aria-hidden="true"></span><span class="nav-label">布局编辑</span></button><button class="lx-nav-item" data-page="components"><span class="nav-icon" aria-hidden="true"><svg class="lx-icon" viewBox="0 0 16 16"><path d="M2 2h5v5H2zM2 10h5v4H2zM10 2h4v4h-4zM10 9l5 3-5 3z" stroke-linejoin="round"/></svg></span><span class="nav-label">组件样式</span></button><button class="lx-nav-item" data-page="inputs"><span class="nav-icon" data-icon="wheel" aria-hidden="true"></span><span class="nav-label">方向盘</span></button><p class="nav-group-label">设置</p><button class="lx-nav-item" data-page="devices"><span class="nav-icon" data-icon="connect" aria-hidden="true"></span><span class="nav-label">设备输入</span></button><button class="lx-nav-item" data-page="connections"><span class="nav-icon" data-icon="display" aria-hidden="true"></span><span class="nav-label">显示与连接</span></button><button class="lx-nav-item" data-page="updates"><span class="nav-icon" aria-hidden="true"><svg class="lx-icon" viewBox="0 0 16 16"><path d="M8 11V2M4 6l4-4 4 4M2 11v3h12v-3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="nav-label">版本与更新</span><span id="updateNavBadge" class="update-dot" aria-hidden="true" aria-label="有可用更新" hidden></span></button><div class="nav-bottom"><button class="lx-nav-item support-nav" data-page="support"><span class="nav-icon" aria-hidden="true"><svg class="lx-icon" viewBox="0 0 16 16"><path d="M8 13.5 2.4 8A3.3 3.3 0 0 1 8 3.3 3.3 3.3 0 0 1 13.6 8Z" stroke-linejoin="round"/></svg></span><span class="nav-label">支持开发</span></button><button id="theme" class="lx-button" aria-label="切换深浅主题">切换浅色</button><p id="shortcutHint">正在读取快捷键…</p></div></nav>
-<main>
-<section id="page-overview" class="page settings-page" hidden>
-<div class="task-page-heading"><h1>驾驶画面</h1><div class="heading-actions"><span id="desktopStatus" class="fact-state"></span><button id="toggleVisible" class="lx-button lx-button--primary">显示HUD</button></div></div>
-<p id="visibilityFeedback" class="inline-feedback" role="status" hidden></p><div class="driving-overview"><article class="lx-surface driving-preview"><div class="section-heading"><h2>当前布局</h2><button class="lx-button lx-button--primary" data-go="layout">编辑布局</button></div><div class="mini-stage"><canvas id="overviewCanvas" aria-label="当前HUD布局预览，独立于桌面显隐"></canvas></div><p id="overviewPreviewSource" class="preview-meta muted"></p></article>
-<article class="lx-surface connection-summary"><h2>连接状态</h2><dl class="fact-list"><div><dt>游戏遥测</dt><dd id="gameStatus" role="status">正在读取</dd><dd id="gameSource" class="muted"></dd><dd><button class="lx-button" id="overviewConnectionHelp">接入说明</button></dd></div><div><dt>设备输入</dt><dd id="deviceStatus" role="status">正在读取</dd><dd id="deviceNames" class="muted"></dd></div></dl></article></div>
-<div class="task-entry-grid"><button class="task-entry" data-go="inputs"><strong>方向盘<span data-icon="right" aria-hidden="true"></span></strong><span>选择盘面、仪表和按键映射</span></button><button class="task-entry" data-go="components"><strong>组件样式<span data-icon="right" aria-hidden="true"></span></strong><span>比较显示效果、配色与辅助标记</span></button><button class="task-entry" data-go="devices"><strong>设备输入<span data-icon="right" aria-hidden="true"></span></strong><span>绑定转向、踏板和手刹</span></button></div>
-<div class="driving-session"><div><h2>本段驾驶</h2><p class="muted">G峰值与轨迹</p><p id="overviewGStatus" class="muted" role="status"></p></div><button id="overviewResetG" class="lx-button">重置本段G峰值</button></div></section>
-<section id="page-layout" class="page layout-page" hidden><div class="page-toolbar"><h1>布局编辑</h1><button id="undo" class="lx-button lx-material-edge-on-hover lx-material-glow-on-hover" data-tooltip="撤销 Ctrl+Z">撤销</button><button id="redo" class="lx-button lx-material-edge-on-hover lx-material-glow-on-hover" data-tooltip="重做 Ctrl+Shift+Z">重做</button><details id="layoutFiles" class="toolbar-disclosure"><summary>布局文件</summary><div class="toolbar-popover" role="group" aria-label="布局文件"><p class="muted">导入会替换当前布局。</p><div class="toolbar-actions"><button id="importLayout" class="lx-button">导入布局</button><button id="exportLayout" class="lx-button">导出布局</button></div></div></details><details id="layoutResetActions" class="toolbar-disclosure"><summary>整套布局</summary><div class="toolbar-popover" role="group" aria-label="整套布局操作"><p class="muted">恢复后可撤销。</p><button id="resetAllLayout" class="lx-button">恢复默认布局</button></div></details><span id="selectionSummary" class="muted"></span></div>
-<div id="directControlsHost" class="direct-controls" hidden><button id="returnToPreview" class="lx-button">返回预览编辑</button></div><div class="edit-grid"><aside class="modules-pane side-pane" id="modulesPane"><div class="pane-heading"><strong>组件</strong><span id="moduleCount" class="muted">18项</span><button id="collapseLeft" class="lx-button icon-button" aria-expanded="true" aria-controls="moduleContent" data-tooltip="收起组件栏" aria-label="收起组件栏"></button></div><div class="module-tools" id="moduleTools"><button id="selectAll" class="lx-button" data-tooltip="全选组件（含隐藏项），Ctrl+A">全选</button><button id="moveAll" class="lx-button" data-tooltip="选择全部未锁定组件，含隐藏项；拖动任一已选组件整体移动">整体移动</button></div><div id="moduleContent" class="pane-content"><div id="modules" aria-label="全部18个组件"></div></div><button class="lx-collapse-rail" id="expandLeft" data-side="left" aria-expanded="false" aria-label="展开组件栏" data-tooltip="展开组件栏" hidden></button></aside>
-<div class="canvas-column"><div class="stage-header"><span id="stageLabel">目标显示器</span></div><div id="stage" class="stage"><canvas id="preview" tabindex="0" aria-label="布局编辑画布"></canvas></div><div id="stageControls" class="stage-controls"><div class="stage-grid-tools" role="group" aria-label="网格与吸附"><label class="check-row"><input id="grid" type="checkbox">网格</label><label class="check-row"><input id="snap" type="checkbox">8px吸附</label></div><div class="reference" role="group" aria-label="现场显示"><span>桌面参考</span><button class="lx-button" data-reference="ghost" aria-pressed="true">半透明</button><button class="lx-button" data-reference="normal" aria-pressed="false">直接编辑</button><button class="lx-button" data-reference="hidden" aria-pressed="false">不显示</button></div><p id="referenceHint" class="reference-hint muted">参考画面不接收鼠标操作。</p></div></div>
-<aside class="properties-pane side-pane" id="propertiesPane"><div class="pane-heading"><strong id="selectionTitle">未选择组件</strong><button id="collapseRight" class="lx-button icon-button" aria-expanded="true" aria-controls="propertyContent" data-tooltip="收起属性栏" aria-label="收起属性栏"></button></div><div id="propertyContent" class="pane-content"><div id="emptySelection" class="selection-empty"><h3>选择一个组件</h3><p class="muted">在画布或组件列表选择后，调整位置和外观。</p></div><div id="selectedProperties" hidden><p id="lockedHint" class="muted">在画布或组件列表选择。</p><div class="pair"><label class="lx-field"><span>位置 X · px</span><input id="posX" class="lx-input" type="number" step="1"></label><label class="lx-field"><span>位置 Y · px</span><input id="posY" class="lx-input" type="number" step="1"></label></div><label class="lx-field"><span>等比缩放 · %</span><input id="scale" class="lx-input" type="number" min="5" max="2000" value="100" step="5"></label><div id="mainOpacity"></div><p id="selectionStates" class="selection-states" aria-live="polite"></p><div class="pair"><button id="selectionVisibility" class="lx-button">切换显隐</button><button id="selectionLock" class="lx-button">切换锁定</button></div><button id="resetSelected" class="lx-button full-width">复位所选</button>
-<div id="gPeakProperties" hidden><button id="propertyResetG" class="lx-button full-width">重置本段G峰值</button><p id="gPeakResetStatus" class="muted" role="status"></p></div><button id="propertiesComponent" class="lx-button full-width" hidden>样式与配色…</button><button id="advancedToggle" class="lx-disclosure" aria-expanded="false" aria-controls="advanced"><span data-icon="chevron"></span>高级属性</button><div id="advanced" hidden><div class="pair"><label class="lx-field"><span>宽 · px</span><input id="width" class="lx-input" type="number" min="1"></label><label class="lx-field"><span>高 · px</span><input id="height" class="lx-input" type="number" min="1"></label></div><label class="lx-field"><span id="rotationLabel">旋转 · °</span><input id="rotation" class="lx-input" type="number" step="1"></label><div class="pair"><button id="rotateLeft" class="lx-button">左转90°</button><button id="rotateRight" class="lx-button">右转90°</button></div><button id="alignmentToggle" class="lx-disclosure" aria-expanded="false" aria-controls="alignmentContent"><span data-icon="chevron"></span>对齐与层级</button><div id="alignmentContent" hidden><h3>对齐</h3><div class="button-grid"><button id="alignLeft" class="lx-button">左对齐</button><button id="alignTop" class="lx-button">顶对齐</button><button id="alignCenter" class="lx-button">横向居中</button></div><h3>层级</h3><div class="button-grid"><button id="back" class="lx-button">下移一层</button><button id="front" class="lx-button">上移一层</button><button id="bottom" class="lx-button">置底</button><button id="top" class="lx-button">置顶</button></div></div><button id="opacityToggle" class="lx-disclosure" aria-expanded="false" aria-controls="opacityContent"><span data-icon="chevron"></span>透明度</button><div id="opacityContent" hidden><div id="advancedOpacity"></div><button id="resetOpacity" class="lx-button">重置透明度</button></div><button id="resetToggle" class="lx-disclosure" aria-expanded="false" aria-controls="resetContent"><span data-icon="chevron"></span>分项复位</button><div id="resetContent" hidden><div class="button-grid"><button id="resetPosition" class="lx-button">仅位置</button><button id="resetSize" class="lx-button">仅尺寸</button><button id="resetRotation" class="lx-button">仅方向</button><button id="resetWidth" class="lx-button">仅宽度</button><button id="resetHeight" class="lx-button">仅高度</button></div></div></div><button id="recover" class="lx-button full-width lx-material-edge-on-hover lx-material-glow-on-hover">移回屏内</button><button id="propertiesFace" class="lx-button full-width lx-material-edge-on-hover lx-material-glow-on-hover">盘面与仪表…</button><p class="muted">拖动一次为一步撤销。方向键微调，Shift加速，Esc取消当前手势。</p></div></div><button class="lx-collapse-rail" id="expandRight" data-side="right" aria-expanded="false" aria-label="展开属性栏" data-tooltip="展开属性栏" hidden></button></aside></div>
-<footer class="edit-footer"><div id="notice" class="lx-status" role="status" data-tone="success">修改后自动保存</div><button id="retrySave" class="lx-button lx-material-edge-on-hover lx-material-glow-on-hover" hidden>重试保存</button><button id="finish" class="lx-button lx-button--primary lx-material-gold lx-material-glow-on-hover">完成编辑</button></footer></section>
-<section id="page-components" class="page settings-page" hidden><div class="task-page-heading"><h1>组件样式</h1></div><div class="component-grid"><article class="lx-surface component-options"><label class="lx-field"><span>组件</span><div id="componentSelect"></div></label><div id="componentFields"><h3>显示效果</h3><div id="componentDisplayFields"></div><details class="settings-disclosure" open><summary>配色与辅助</summary><div id="componentAccessFields"></div></details><details class="settings-disclosure"><summary>计算方式</summary><div id="componentAlgorithmFields"></div></details></div><p id="componentMotionHint" class="muted"></p></article><div><article class="lx-surface component-comparison"><h2>效果对比</h2><p id="componentPreviewSource" class="preview-source" hidden></p><div class="component-preview-pair"><figure><figcaption id="componentCurrentTitle">当前</figcaption><div class="mini-stage"><canvas id="componentCanvas" aria-label="当前配置动态演示"></canvas></div></figure><figure><figcaption>修改预览</figcaption><div class="mini-stage"><canvas id="componentDraftCanvas" aria-label="草稿配置动态演示"></canvas></div></figure></div><div class="component-actions"><button id="componentPreviewPlay" class="lx-button" aria-pressed="true">暂停</button><button id="componentPreviewReset" class="lx-button">重播</button></div><p id="componentPreviewStatus" class="muted" role="status"></p></article><article class="lx-surface component-package"><h2>扩展组件</h2><button id="componentImport" class="lx-button">导入本地组件包…</button></article></div></div><div class="component-commit"><div class="component-commit-status"><p id="componentCompatibility" class="lx-status" role="status" aria-live="polite">正在读取组件…</p><details id="componentDraftDirectory" class="draft-directory" hidden><summary id="componentDraftSummary"></summary><div id="componentDraftList"></div></details></div><div class="component-actions"><button id="componentApply" class="lx-button lx-button--primary lx-material-gold" disabled>应用到此组件</button><button id="componentReset" class="lx-button" disabled>撤回此组件修改</button><button id="componentRetry" class="lx-button" hidden>重新读取</button></div></div></section>
-<section id="page-inputs" class="page settings-page" hidden><div class="task-page-heading"><h1 id="inputsTitle">方向盘</h1></div><div class="tabs" role="tablist" aria-label="盘面与设备" hidden><button id="faceTab" class="lx-button" role="tab" aria-selected="true" aria-controls="facePanel">盘面</button><button id="deviceTab" class="lx-button" role="tab" aria-selected="false" aria-controls="devicePanel">设备输入</button></div><div id="facePanel" role="tabpanel"><div class="settings-grid"><article class="lx-surface"><h2>盘面与仪表</h2><label class="lx-field"><span>选择盘面</span><div id="faceSelect"></div><small class="muted">已安装盘面选择后立即切换；未安装盘面需下载。</small></label><div class="face-use-status" aria-label="盘面使用状态"><p id="activeFaceStatus" role="status">正在读取当前盘面…</p><p id="browsingFaceStatus" class="muted" hidden></p></div><p id="wheelStatus" class="muted" role="status"></p><button id="downloadFace" class="lx-button lx-material-edge-on-hover lx-material-glow-on-hover" disabled>下载所选盘面</button><h3>仪表显示</h3><div id="dashboardSelect"></div><h3>挡位方向</h3><div id="dashboardPageSelect"></div><p class="muted">独立仪表可在布局页移动。</p></article><article class="lx-surface"><h2>当前画面</h2><div class="mini-stage face-stage"><canvas id="faceCanvas" aria-label="正在使用的方向盘和仪表预览"></canvas></div><p id="facePreviewHint" class="muted"></p></article></div><article class="lx-surface mapping-card"><button id="mappingToggle" class="lx-disclosure" aria-expanded="false" aria-controls="mappingContent"><span data-icon="chevron"></span>按键映射</button><div id="mappingContent" hidden><p class="muted">按盘面保存。多个按钮用逗号分隔；录入时按下对应按键。</p><p id="inputButtons" class="muted"></p><div id="buttonMaps"></div><button id="cancelMapping" class="lx-button lx-material-edge-on-hover lx-material-glow-on-hover" hidden>取消录入</button><button id="resetButtonMaps" class="lx-button lx-material-edge-on-hover lx-material-glow-on-hover">恢复此盘面默认映射</button></div></article></div><div id="devicePanel" role="tabpanel" hidden><iframe id="deviceFrame" title="设备输入设置"></iframe></div></section>
-<section id="page-connections" class="page settings-page" hidden><div class="task-page-heading"><h1>显示与连接</h1></div><div class="settings-grid"><article class="lx-surface"><h2>桌面显示</h2><label class="lx-field"><span>显示器</span><div id="displaySelect"></div></label><button id="connectionVisible" class="lx-button">显示HUD</button><p id="displayFeedback" class="inline-feedback" role="status" hidden></p></article><article class="lx-surface"><h2>游戏遥测</h2><p id="connectionSource" class="fact-value">正在读取</p><p id="connectionHint" class="muted"></p><details id="connectionHelp" class="settings-disclosure"><summary>接入说明</summary><div><p>iRacing SDK与ACR原生共享内存会自动读取，进入赛道后接收驾驶数据。</p><p>F1 25：保留游戏发送给SimHub的现有端口，在SimHub的F1 25设置中增加UDP转发至 <code>127.0.0.1:20778</code>；游戏输出格式选2025，建议60 Hz。保留已有转发目的地。</p></div></details><details class="settings-disclosure"><summary>数据详情</summary><div id="capabilities" class="capability-list"></div></details></article></div><article class="lx-surface obs-card"><div class="section-heading"><h2>OBS浏览器源</h2></div><p class="muted">浏览器源独立输出画面，位置在OBS中调整。</p><div class="obs-address-row"><p id="obsAddress" class="mono"></p><button id="copyObs" class="lx-button">复制地址</button></div></article><article class="lx-surface shortcut-card"><h2>快捷键</h2><p class="muted">其他应用在前台时，全局快捷键也会生效。取消绑定可释放对应的组合键。</p><p id="shortcutGlobalStatus" class="muted" role="status">正在读取快捷键…</p><div class="shortcut-list"><div class="shortcut-row" data-shortcut-action="layout"><div class="shortcut-row-heading"><strong>编辑布局</strong><span>当前 <kbd id="shortcut-current-layout">读取中…</kbd></span></div><label class="shortcut-draft"><span>新组合键</span><input id="shortcut-input-layout" class="lx-input" data-shortcut-input="layout" readonly aria-describedby="shortcut-status-layout" placeholder="点击录入"></label><div class="shortcut-actions"><button class="lx-button" data-shortcut-record="layout" aria-pressed="false">录入</button><button class="lx-button lx-button--primary lx-material-gold" data-shortcut-save="layout" disabled>保存</button><button class="lx-button" data-shortcut-default="layout" aria-label="恢复默认快捷键 Control+Alt+M" title="恢复默认：Control+Alt+M">默认</button><button class="lx-button" data-shortcut-unbind="layout" aria-label="取消绑定编辑布局快捷键" disabled>取消绑定</button></div><p id="shortcut-status-layout" class="shortcut-status muted" role="status"></p></div><div class="shortcut-row" data-shortcut-action="visibility"><div class="shortcut-row-heading"><strong>显示/隐藏 HUD</strong><span>当前 <kbd id="shortcut-current-visibility">读取中…</kbd></span></div><label class="shortcut-draft"><span>新组合键</span><input id="shortcut-input-visibility" class="lx-input" data-shortcut-input="visibility" readonly aria-describedby="shortcut-status-visibility" placeholder="点击录入"></label><div class="shortcut-actions"><button class="lx-button" data-shortcut-record="visibility" aria-pressed="false">录入</button><button class="lx-button lx-button--primary lx-material-gold" data-shortcut-save="visibility" disabled>保存</button><button class="lx-button" data-shortcut-default="visibility" aria-label="恢复默认快捷键 Control+Alt+V" title="恢复默认：Control+Alt+V">默认</button><button class="lx-button" data-shortcut-unbind="visibility" aria-label="取消绑定显示或隐藏 HUD快捷键" disabled>取消绑定</button></div><p id="shortcut-status-visibility" class="shortcut-status muted" role="status"></p></div><div class="shortcut-row" data-shortcut-action="resetGPeak"><div class="shortcut-row-heading"><strong>重置 G 峰值</strong><span>当前 <kbd id="shortcut-current-resetGPeak">读取中…</kbd></span></div><label class="shortcut-draft"><span>新组合键</span><input id="shortcut-input-resetGPeak" class="lx-input" data-shortcut-input="resetGPeak" readonly aria-describedby="shortcut-status-resetGPeak" placeholder="点击录入"></label><div class="shortcut-actions"><button class="lx-button" data-shortcut-record="resetGPeak" aria-pressed="false">录入</button><button class="lx-button lx-button--primary lx-material-gold" data-shortcut-save="resetGPeak" disabled>保存</button><button class="lx-button" data-shortcut-default="resetGPeak" aria-label="恢复默认快捷键 Control+Alt+G" title="恢复默认：Control+Alt+G">默认</button><button class="lx-button" data-shortcut-unbind="resetGPeak" aria-label="取消绑定重置 G 峰值快捷键" disabled>取消绑定</button></div><p id="shortcut-status-resetGPeak" class="shortcut-status muted" role="status"></p></div></div></article></section>
-<section id="page-updates" class="page settings-page" hidden><h1>版本与更新</h1><article class="lx-surface update-card"><div class="section-heading"><div><h2>当前版本</h2><p id="updateCurrent">正在读取版本…</p></div><div id="updateCheckHost"><button id="updateCheck" class="lx-button">检查更新</button></div></div><div id="updateStatus" class="lx-status" role="status" aria-live="polite">正在读取更新状态…</div><progress id="updateProgress" class="update-progress" aria-label="安装进度" hidden></progress><p id="updateProgressText" class="muted" hidden></p><div class="update-actions"><button id="updateRelease" class="lx-button" hidden>在GitHub查看发布说明</button></div><p id="updateChecked" class="muted"></p></article><article id="updateReleaseCard" class="lx-surface update-card" hidden><details id="releaseNotesDisclosure" class="settings-disclosure"><summary id="updateReleaseTitle">发布说明</summary><div id="updateNotes" class="update-notes" tabindex="0" aria-label="更新日志"></div></details><div class="update-actions"><button id="updateHotfix" class="lx-button">下载热更新</button><button id="updateSetup" class="lx-button lx-button--primary lx-material-gold">更新并重启</button><button id="updateInstall" class="lx-button lx-button--primary lx-material-gold" hidden>更新并重启</button></div><p id="updateImpact" class="muted">热更新会刷新画面；完整更新会短暂关闭并重启应用。布局与设置保留，本地算法包停用，文件保留。</p></article><article class="lx-surface update-card"><h2>本地包</h2><p class="muted">导入本地算法、组件扩展或盘面包，先查看内容再应用。</p><button id="updateImport" class="lx-button">导入本地包…</button><div id="updatePending" class="update-preview" hidden><h3 id="updatePendingTitle"></h3><p id="updatePendingWarning"></p><ul id="updateDefinitions" class="component-definition-list"></ul><details class="settings-disclosure"><summary>文件详情</summary><ul id="updateFiles" class="update-files"></ul></details><button id="updateApply" class="lx-button lx-button--primary lx-material-gold">应用此包</button></div><div id="updateActive" hidden><p id="updateActiveText" class="muted"></p><button id="updateClear" class="lx-button">恢复默认算法与组件</button></div></article></section><section id="page-support" class="page settings-page support-page" hidden><div class="support-heading"><h1>支持开发</h1><button id="supportStandard" class="lx-button" aria-pressed="false">标准扫码</button></div><div class="support-cards"><article class="lx-surface support-card"><h2>支付宝</h2><div class="support-code"><div class="support-qr"><img class="support-code-pattern" src="assets/support/alipay-code.png" width="862" height="862" alt="支付宝收款码"><img class="support-code-marks" src="assets/support/alipay-marks.png" width="862" height="862" alt="" aria-hidden="true"></div></div><p class="support-amount">¥5.98</p></article><article class="lx-surface support-card"><h2>微信</h2><div class="support-code"><div class="support-qr"><img class="support-code-pattern" src="assets/support/wechat-code.png" width="576" height="576" alt="微信赞赏码，建议金额6元"><img class="support-code-marks" src="assets/support/wechat-marks.png" width="576" height="576" alt="" aria-hidden="true"></div></div><p class="support-amount">建议 ¥6</p></article></div></section></main></div><input type="file" id="layoutFile" accept=".json,application/json" hidden><script src="layout-preset.js"></script><script src="wheel-profile.js"></script><script src="layout.js"></script><script src="ui-controls.js"></script><script src="manager-status.js"></script><script src="manager.js"></script></html>
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>SimRacingOverlay · 管理窗口</title>
+    <link rel="icon" type="image/svg+xml" href="assets/app-icon.svg" />
+
+    <link rel="stylesheet" href="src/vendor/lixing-components/tokens.css" />
+    <link rel="stylesheet" href="src/vendor/lixing-components/components.css" />
+    <link rel="stylesheet" href="ui-materials.css" />
+    <link rel="stylesheet" href="manager.css" />
+    <link rel="stylesheet" href="ui-interaction.css" />
+    <link rel="stylesheet" href="setup-interaction.css" />
+  </head>
+  <body>
+    <header class="lx-window-bar app-title">
+      <strong>
+        <img class="brand" src="assets/app-icon.svg" width="28" height="28" alt="" />
+        SimRacingOverlay
+      </strong>
+      <span id="windowSubtitle">管理窗口</span>
+      <div class="lx-window-actions">
+        <button
+          class="lx-window-button"
+          id="minimize"
+          data-window-command="minimize"
+          data-tooltip="最小化"
+          aria-label="最小化"
+        ></button>
+        <button
+          class="lx-window-button"
+          id="maximize"
+          data-window-command="maximize"
+          data-tooltip="最大化"
+          aria-label="最大化"
+        ></button>
+        <button
+          class="lx-window-button lx-window-button--close"
+          id="close"
+          data-window-command="close"
+          data-tooltip="关闭管理窗口"
+          aria-label="关闭管理窗口"
+        ></button>
+      </div>
+    </header>
+    <div class="app-body">
+      <nav class="app-nav lx-nav" aria-label="主要导航">
+        <p class="nav-group-label">驾驶画面</p>
+        <button class="lx-nav-item" data-page="overview">
+          <span class="nav-icon" data-icon="overview" aria-hidden="true"></span>
+          <span class="nav-label">概览</span>
+        </button>
+        <button class="lx-nav-item" data-page="layout">
+          <span class="nav-icon" data-icon="layout" aria-hidden="true"></span>
+          <span class="nav-label">布局编辑</span>
+        </button>
+        <button class="lx-nav-item" data-page="components">
+          <span class="nav-icon" aria-hidden="true">
+            <svg class="lx-icon" viewBox="0 0 16 16">
+              <path d="M2 2h5v5H2zM2 10h5v4H2zM10 2h4v4h-4zM10 9l5 3-5 3z" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="nav-label">组件样式</span>
+        </button>
+        <button class="lx-nav-item" data-page="inputs">
+          <span class="nav-icon" data-icon="wheel" aria-hidden="true"></span>
+          <span class="nav-label">方向盘</span>
+        </button>
+        <p class="nav-group-label">设置</p>
+        <button class="lx-nav-item" data-page="devices">
+          <span class="nav-icon" data-icon="connect" aria-hidden="true"></span>
+          <span class="nav-label">设备输入</span>
+        </button>
+        <button class="lx-nav-item" data-page="connections">
+          <span class="nav-icon" data-icon="display" aria-hidden="true"></span>
+          <span class="nav-label">显示与连接</span>
+        </button>
+        <button class="lx-nav-item" data-page="updates">
+          <span class="nav-icon" aria-hidden="true">
+            <svg class="lx-icon" viewBox="0 0 16 16">
+              <path d="M8 11V2M4 6l4-4 4 4M2 11v3h12v-3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="nav-label">版本与更新</span>
+          <span id="updateNavBadge" class="update-dot" aria-hidden="true" aria-label="有可用更新" hidden></span>
+        </button>
+        <div class="nav-bottom">
+          <button id="supportNav" type="button" data-page="support">支持开发</button>
+          <button id="theme" class="lx-button" aria-label="切换深浅主题">切换浅色</button>
+          <p id="shortcutHint">正在读取快捷键…</p>
+        </div>
+      </nav>
+      <main>
+        <section id="page-overview" class="page settings-page" hidden>
+          <div class="task-page-heading">
+            <h1>驾驶画面</h1>
+            <div class="heading-actions">
+              <span id="desktopStatus" class="fact-state"></span>
+              <button id="toggleVisible" class="lx-button lx-button--primary lx-material-gold">显示 HUD</button>
+            </div>
+          </div>
+          <p id="visibilityFeedback" class="lx-status" role="status" hidden></p>
+          <div class="driving-overview">
+            <article class="lx-surface driving-preview">
+              <div class="section-heading">
+                <h2>当前布局</h2>
+                <button class="lx-button" data-go="layout">编辑布局</button>
+              </div>
+              <div class="mini-stage">
+                <canvas id="overviewCanvas" aria-label="当前HUD布局预览，独立于桌面显隐"></canvas>
+              </div>
+              <p id="overviewPreviewSource" class="preview-meta muted"></p>
+            </article>
+            <article class="lx-surface connection-summary">
+              <h2>连接状态</h2>
+              <dl class="fact-list">
+                <div>
+                  <dt>游戏遥测</dt>
+                  <dd id="gameStatus" role="status">正在读取</dd>
+                  <dd id="gameSource" class="muted"></dd>
+                  <dd><button class="lx-button" id="overviewConnectionHelp">接入说明</button></dd>
+                </div>
+                <div>
+                  <dt>设备输入</dt>
+                  <dd id="deviceStatus" role="status">正在读取</dd>
+                  <dd id="deviceNames" class="muted"></dd>
+                </div>
+              </dl>
+            </article>
+          </div>
+          <div class="task-entry-grid">
+            <button class="task-entry" data-go="inputs">
+              <strong>
+                方向盘
+                <span data-icon="right" aria-hidden="true"></span>
+              </strong>
+              <span>选择盘面、仪表和按键映射</span>
+            </button>
+            <button class="task-entry" data-go="components">
+              <strong>
+                组件样式
+                <span data-icon="right" aria-hidden="true"></span>
+              </strong>
+              <span>比较显示效果、配色与辅助标记</span>
+            </button>
+            <button class="task-entry" data-go="devices">
+              <strong>
+                设备输入
+                <span data-icon="right" aria-hidden="true"></span>
+              </strong>
+              <span>绑定转向、踏板和手刹</span>
+            </button>
+          </div>
+          <div class="driving-session">
+            <div>
+              <h2>本段驾驶</h2>
+              <p class="muted">G峰值与轨迹</p>
+              <p id="overviewGStatus" class="muted" role="status"></p>
+            </div>
+            <button id="overviewResetG" class="lx-button">重置本段G峰值</button>
+          </div>
+        </section>
+        <section id="page-layout" class="page layout-page" hidden>
+          <div class="page-toolbar">
+            <h1>布局编辑</h1>
+            <button id="undo" class="lx-button" data-tooltip="撤销 Ctrl+Z">撤销</button>
+            <button id="redo" class="lx-button" data-tooltip="重做 Ctrl+Shift+Z">重做</button>
+            <details id="layoutFiles" class="toolbar-disclosure">
+              <summary>布局文件</summary>
+              <div class="toolbar-popover" role="group" aria-label="布局文件">
+                <p class="muted">导入会替换当前布局。</p>
+                <div class="toolbar-actions">
+                  <button id="importLayout" class="lx-button">导入布局</button>
+                  <button id="exportLayout" class="lx-button">导出布局</button>
+                </div>
+              </div>
+            </details>
+            <details id="layoutResetActions" class="toolbar-disclosure">
+              <summary>整套布局</summary>
+              <div class="toolbar-popover" role="group" aria-label="整套布局操作">
+                <p class="muted">恢复后可撤销。</p>
+                <button id="resetAllLayout" class="lx-button">恢复默认布局</button>
+              </div>
+            </details>
+            <span id="selectionSummary" class="muted"></span>
+          </div>
+          <div id="directControlsHost" class="direct-controls" hidden>
+            <button id="returnToPreview" class="lx-button">返回预览编辑</button>
+          </div>
+          <div class="edit-grid">
+            <aside class="modules-pane side-pane" id="modulesPane">
+              <div class="pane-heading">
+                <strong>组件</strong>
+                <span id="moduleCount" class="muted">18项</span>
+                <button
+                  id="collapseLeft"
+                  class="lx-button icon-button"
+                  aria-expanded="true"
+                  aria-controls="moduleContent"
+                  data-tooltip="收起组件栏"
+                  aria-label="收起组件栏"
+                ></button>
+              </div>
+              <div class="module-tools" id="moduleTools">
+                <button id="selectAll" class="lx-button" data-tooltip="全选组件（含隐藏项），Ctrl+A">
+                  全选
+                </button>
+                <button
+                  id="moveAll"
+                  class="lx-button"
+                  data-tooltip="选择全部未锁定组件，含隐藏项；拖动任一已选组件整体移动"
+                >
+                  整体移动
+                </button>
+              </div>
+              <div id="moduleContent" class="pane-content">
+                <div id="modules" aria-label="全部18个组件"></div>
+              </div>
+              <button
+                class="lx-collapse-rail"
+                id="expandLeft"
+                data-side="left"
+                aria-expanded="false"
+                aria-label="展开组件栏"
+                data-tooltip="展开组件栏"
+                hidden
+              ></button>
+            </aside>
+            <div class="canvas-column">
+              <div class="stage-header"><span id="stageLabel">目标显示器</span></div>
+              <div id="stage" class="stage">
+                <canvas id="preview" tabindex="0" aria-label="布局编辑画布"></canvas>
+              </div>
+              <div id="stageControls" class="stage-controls">
+                <div class="stage-grid-tools" role="group" aria-label="网格与吸附">
+                  <button id="grid" type="button">网格</button>
+                  <button id="snap" type="button">吸附 · 8 px</button>
+                </div>
+                <div class="reference">
+                  <span>桌面参考</span>
+                  <div id="referenceModes">
+                    <button type="button" data-segment="ghost">半透明</button>
+                    <button type="button" data-segment="normal">直接编辑</button>
+                    <button type="button" data-segment="hidden">不显示</button>
+                  </div>
+                </div>
+                <p id="referenceHint" class="reference-hint muted">参考画面不接收鼠标操作。</p>
+              </div>
+            </div>
+            <aside class="properties-pane side-pane" id="propertiesPane">
+              <div class="pane-heading">
+                <strong id="selectionTitle">未选择组件</strong>
+                <button
+                  id="collapseRight"
+                  class="lx-button icon-button"
+                  aria-expanded="true"
+                  aria-controls="propertyContent"
+                  data-tooltip="收起属性栏"
+                  aria-label="收起属性栏"
+                ></button>
+              </div>
+              <div id="propertyContent" class="pane-content">
+                <div id="emptySelection" class="selection-empty">
+                  <h3>选择一个组件</h3>
+                  <p class="muted">在画布或组件列表选择后，调整位置和外观。</p>
+                </div>
+                <div id="selectedProperties" hidden>
+                  <p id="lockedHint" class="muted">在画布或组件列表选择。</p>
+                  <div class="pair">
+                    <label class="lx-field">
+                      <span>位置 X · px</span>
+                      <input id="posX" class="lx-input" type="number" step="1" />
+                    </label>
+                    <label class="lx-field">
+                      <span>位置 Y · px</span>
+                      <input id="posY" class="lx-input" type="number" step="1" />
+                    </label>
+                  </div>
+                  <label class="lx-field">
+                    <span>等比缩放 · %</span>
+                    <input id="scale" class="lx-input" type="number" min="5" max="2000" value="100" step="5" />
+                  </label>
+                  <div id="mainOpacity"></div>
+                  <p id="selectionStates" class="selection-states" aria-live="polite"></p>
+                  <div class="pair">
+                    <button id="selectionVisibility" class="lx-button">切换显隐</button>
+                    <button id="selectionLock" class="lx-button">切换锁定</button>
+                  </div>
+                  <button id="resetSelected" class="lx-button full-width">复位所选</button>
+                  <div id="gPeakProperties" hidden>
+                    <button id="propertyResetG" class="lx-button full-width">
+                      重置本段G峰值
+                    </button>
+                    <p id="gPeakResetStatus" class="muted" role="status"></p>
+                  </div>
+                  <button id="propertiesComponent" class="lx-button full-width" hidden>样式与配色…</button>
+                  <button
+                    id="advancedToggle"
+                    class="lx-disclosure"
+                    aria-expanded="false"
+                    aria-controls="advanced"
+                  >
+                    <span data-icon="chevron"></span>
+                    高级属性
+                  </button>
+                  <div id="advanced" hidden>
+                    <div class="pair">
+                      <label class="lx-field">
+                        <span>宽 · px</span>
+                        <input id="width" class="lx-input" type="number" min="1" />
+                      </label>
+                      <label class="lx-field">
+                        <span>高 · px</span>
+                        <input id="height" class="lx-input" type="number" min="1" />
+                      </label>
+                    </div>
+                    <label class="lx-field">
+                      <span id="rotationLabel">旋转 · °</span>
+                      <input id="rotation" class="lx-input" type="number" step="1" />
+                    </label>
+                    <div class="pair">
+                      <button id="rotateLeft" class="lx-button">左转90°</button>
+                      <button id="rotateRight" class="lx-button">右转90°</button>
+                    </div>
+                    <button
+                      id="alignmentToggle"
+                      class="lx-disclosure"
+                      aria-expanded="false"
+                      aria-controls="alignmentContent"
+                    >
+                      <span data-icon="chevron"></span>
+                      对齐与层级
+                    </button>
+                    <div id="alignmentContent" hidden>
+                      <h3>对齐</h3>
+                      <div class="button-grid">
+                        <button id="alignLeft" class="lx-button">左对齐</button>
+                        <button id="alignTop" class="lx-button">顶对齐</button>
+                        <button id="alignCenter" class="lx-button">横向居中</button>
+                      </div>
+                      <h3>层级</h3>
+                      <div class="button-grid">
+                        <button id="back" class="lx-button">下移一层</button>
+                        <button id="front" class="lx-button">上移一层</button>
+                        <button id="bottom" class="lx-button">置底</button>
+                        <button id="top" class="lx-button">置顶</button>
+                      </div>
+                    </div>
+                    <button
+                      id="opacityToggle"
+                      class="lx-disclosure"
+                      aria-expanded="false"
+                      aria-controls="opacityContent"
+                    >
+                      <span data-icon="chevron"></span>
+                      透明度
+                    </button>
+                    <div id="opacityContent" hidden>
+                      <div id="advancedOpacity"></div>
+                      <button id="resetOpacity" class="lx-button">重置透明度</button>
+                    </div>
+                    <button
+                      id="resetToggle"
+                      class="lx-disclosure"
+                      aria-expanded="false"
+                      aria-controls="resetContent"
+                    >
+                      <span data-icon="chevron"></span>
+                      分项复位
+                    </button>
+                    <div id="resetContent" hidden>
+                      <div class="button-grid">
+                        <button id="resetPosition" class="lx-button">仅位置</button>
+                        <button id="resetSize" class="lx-button">仅尺寸</button>
+                        <button id="resetRotation" class="lx-button">仅方向</button>
+                        <button id="resetWidth" class="lx-button">仅宽度</button>
+                        <button id="resetHeight" class="lx-button">仅高度</button>
+                      </div>
+                    </div>
+                  </div>
+                  <button id="recover" class="lx-button full-width">移回屏内</button>
+                  <button id="propertiesFace" class="lx-button full-width">盘面与仪表…</button>
+                  <p class="muted">拖动一次为一步撤销。方向键微调，Shift加速，Esc取消当前手势。</p>
+                </div>
+              </div>
+              <button
+                class="lx-collapse-rail"
+                id="expandRight"
+                data-side="right"
+                aria-expanded="false"
+                aria-label="展开属性栏"
+                data-tooltip="展开属性栏"
+                hidden
+              ></button>
+            </aside>
+          </div>
+          <footer class="edit-footer">
+            <div id="notice" class="lx-status" role="status" data-tone="success">修改后自动保存</div>
+            <button id="retrySave" class="lx-button" hidden>重试保存</button>
+            <button id="finish" class="lx-button lx-button--primary">完成编辑</button>
+          </footer>
+        </section>
+        <section id="page-components" class="page settings-page" hidden>
+          <div class="task-page-heading"><h1>组件样式</h1></div>
+          <div class="component-grid">
+            <article class="lx-surface component-options">
+              <label class="lx-field">
+                <span>组件</span>
+                <div id="componentSelect"></div>
+              </label>
+              <div id="componentFields">
+                <h3>显示效果</h3>
+                <div id="componentDisplayFields"></div>
+                <div class="settings-disclosure" data-settings-disclosure>
+                  <h3><button type="button">配色与辅助</button></h3>
+                  <div id="componentAccessFields"></div>
+                </div>
+                <div class="settings-disclosure" data-settings-disclosure>
+                  <h3><button type="button">计算方式</button></h3>
+                  <div hidden id="componentAlgorithmFields"></div>
+                </div>
+              </div>
+              <p id="componentMotionHint" class="muted"></p>
+            </article>
+            <div>
+              <article class="lx-surface component-comparison">
+                <h2>效果对比</h2>
+                <p id="componentPreviewSource" class="preview-source" hidden></p>
+                <div class="component-preview-pair">
+                  <figure>
+                    <figcaption id="componentCurrentTitle">当前</figcaption>
+                    <div class="mini-stage">
+                      <canvas id="componentCanvas" aria-label="当前配置动态演示"></canvas>
+                    </div>
+                  </figure>
+                  <figure>
+                    <figcaption>修改预览</figcaption>
+                    <div class="mini-stage">
+                      <canvas id="componentDraftCanvas" aria-label="草稿配置动态演示"></canvas>
+                    </div>
+                  </figure>
+                </div>
+                <div class="component-actions">
+                  <button id="componentPreviewPlay" class="lx-button" aria-pressed="true">暂停</button>
+                  <button id="componentPreviewReset" class="lx-button">重播</button>
+                </div>
+                <p id="componentPreviewStatus" class="muted" role="status"></p>
+              </article>
+              <article class="lx-surface component-package">
+                <h2>扩展组件</h2>
+                <button id="componentImport" class="lx-button">导入本地组件包…</button>
+              </article>
+            </div>
+          </div>
+          <div class="component-commit">
+            <div class="component-commit-status">
+              <p id="componentCompatibility" class="lx-status" role="status" aria-live="polite">
+                正在读取组件…
+              </p>
+              <details id="componentDraftDirectory" class="draft-directory" hidden>
+                <summary id="componentDraftSummary"></summary>
+                <div id="componentDraftList"></div>
+              </details>
+            </div>
+            <div class="component-actions">
+              <button id="componentApply" class="lx-button lx-button--primary" disabled>应用到此组件</button>
+              <button id="componentReset" class="lx-button" disabled>撤回此组件修改</button>
+              <button id="componentRetry" class="lx-button" hidden>重新读取</button>
+            </div>
+          </div>
+        </section>
+        <section id="page-inputs" class="page settings-page" hidden>
+          <div class="task-page-heading"><h1 id="inputsTitle">方向盘</h1></div>
+          <div id="facePanel">
+            <div class="settings-grid">
+              <article class="lx-surface">
+                <h2>盘面与仪表</h2>
+                <label class="lx-field">
+                  <span>选择盘面</span>
+                  <div id="faceSelect"></div>
+                  <small class="muted">已安装盘面选择后立即切换；未安装盘面需下载。</small>
+                </label>
+                <div class="face-use-status" aria-label="盘面使用状态">
+                  <p id="activeFaceStatus" role="status">正在读取当前盘面…</p>
+                  <p id="browsingFaceStatus" class="muted" hidden></p>
+                </div>
+                <p id="wheelStatus" class="muted" role="status"></p>
+                <button id="downloadFace" class="lx-button lx-button--primary" disabled>下载所选盘面</button>
+                <h3>仪表显示</h3>
+                <div id="dashboardSelect"></div>
+                <h3>挡位方向</h3>
+                <div id="dashboardPageSelect"></div>
+                <p class="muted">独立仪表可在布局页移动。</p>
+              </article>
+              <article class="lx-surface">
+                <h2>当前画面</h2>
+                <div class="mini-stage face-stage">
+                  <canvas id="faceCanvas" aria-label="正在使用的方向盘和仪表预览"></canvas>
+                </div>
+                <p id="facePreviewHint" class="muted"></p>
+              </article>
+            </div>
+            <article class="lx-surface mapping-card">
+              <button
+                id="mappingToggle"
+                class="lx-disclosure"
+                aria-expanded="false"
+                aria-controls="mappingContent"
+              >
+                <span data-icon="chevron"></span>
+                按键映射
+              </button>
+              <div id="mappingContent" hidden>
+                <p class="muted">按盘面保存。多个按钮用逗号分隔；录入时按下对应按键。</p>
+                <p id="inputButtons" class="muted"></p>
+                <div id="buttonMaps"></div>
+                <button id="cancelMapping" class="lx-button" hidden>取消录入</button>
+                <button id="resetButtonMaps" class="lx-button">恢复此盘面默认映射</button>
+              </div>
+            </article>
+          </div>
+        </section>
+        <section id="page-devices" class="page device-setup" hidden>
+          <div id="deviceView" class="device-shell">
+            <header class="device-heading"><h1>设备输入</h1></header>
+          </div>
+        </section>
+
+        <section id="page-connections" class="page settings-page" hidden>
+          <div class="task-page-heading"><h1>显示与连接</h1></div>
+          <div id="connectionTabs">
+            <button data-tab="connection-picture">画面与 VR</button>
+            <button data-tab="connection-telemetry">游戏遥测</button>
+            <button data-tab="connection-obs">OBS 与快捷键</button>
+          </div>
+          <div id="connection-picture" class="connection-panel">
+            <article class="lx-surface">
+              <h2>桌面叠加层</h2>
+              <button id="connectionVisible" type="button">显示桌面 HUD</button>
+              <div class="lx-field">
+                <span>目标显示器</span>
+                <div id="displaySelect"></div>
+              </div>
+              <p class="muted">桌面 HUD 始终置顶，鼠标可穿透；直接编辑时可操作组件。</p>
+              <p id="displayFeedback" class="lx-status" role="status" hidden></p>
+            </article>
+            <article class="lx-surface">
+              <h2>VR 头显叠加</h2>
+              <button id="vrEnabled" type="button" disabled>启用 VR 叠加</button>
+              <div id="vrPlacement" hidden>
+                <div class="connection-fields">
+                  <div class="lx-field">
+                    <span>VR 模式</span>
+                    <div id="vrMode"></div>
+                  </div>
+                  <div class="lx-field">
+                    <span>放置方式</span>
+                    <div id="vrTracking"></div>
+                  </div>
+                </div>
+                <p id="vrHint" class="muted"></p>
+                <p id="vrPlacementHint" class="muted" hidden>
+                  以首次固定时的头显姿态为基准；重新进入 VR 后重新定位。
+                </p>
+                <div class="connection-fields">
+                  <div class="lx-field">
+                    <label for="vrWidth">宽度 · m</label>
+                    <div class="number-stepper">
+                      <button class="lx-button lx-button--quiet" type="button" aria-label="宽度减 0.1 米">
+                        −
+                      </button>
+                      <input
+                        id="vrWidth"
+                        class="lx-input"
+                        type="text"
+                        inputmode="decimal"
+                        autocomplete="off"
+                        required
+                      />
+                      <button class="lx-button lx-button--quiet" type="button" aria-label="宽度加 0.1 米">
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  <div class="lx-field">
+                    <label for="vrX">左右 · m（向右为正）</label>
+                    <div class="number-stepper">
+                      <button class="lx-button lx-button--quiet" type="button" aria-label="左右减 0.1 米">
+                        −
+                      </button>
+                      <input
+                        id="vrX"
+                        class="lx-input"
+                        type="text"
+                        inputmode="decimal"
+                        autocomplete="off"
+                        required
+                      />
+                      <button class="lx-button lx-button--quiet" type="button" aria-label="左右加 0.1 米">
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  <div class="lx-field">
+                    <label for="vrY">上下 · m（向上为正）</label>
+                    <div class="number-stepper">
+                      <button class="lx-button lx-button--quiet" type="button" aria-label="上下减 0.1 米">
+                        −
+                      </button>
+                      <input
+                        id="vrY"
+                        class="lx-input"
+                        type="text"
+                        inputmode="decimal"
+                        autocomplete="off"
+                        required
+                      />
+                      <button class="lx-button lx-button--quiet" type="button" aria-label="上下加 0.1 米">
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  <div class="lx-field">
+                    <label for="vrDistance">前后 · m（向前为正）</label>
+                    <div class="number-stepper">
+                      <button class="lx-button lx-button--quiet" type="button" aria-label="前后减 0.1 米">
+                        −
+                      </button>
+                      <input
+                        id="vrDistance"
+                        class="lx-input"
+                        type="text"
+                        inputmode="decimal"
+                        autocomplete="off"
+                        required
+                      />
+                      <button class="lx-button lx-button--quiet" type="button" aria-label="前后加 0.1 米">
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-disclosure" data-settings-disclosure>
+                  <h3><button type="button">角度</button></h3>
+                  <div hidden class="connection-fields">
+                    <div class="lx-field">
+                      <label for="vrYaw">偏航 · °</label>
+                      <div class="number-stepper">
+                        <button class="lx-button lx-button--quiet" type="button" aria-label="偏航减 1 度">
+                          −
+                        </button>
+                        <input
+                          id="vrYaw"
+                          class="lx-input"
+                          type="text"
+                          inputmode="decimal"
+                          autocomplete="off"
+                          required
+                        />
+                        <button class="lx-button lx-button--quiet" type="button" aria-label="偏航加 1 度">
+                          +
+                        </button>
+                      </div>
+                    </div>
+                    <div class="lx-field">
+                      <label for="vrPitch">俯仰 · °</label>
+                      <div class="number-stepper">
+                        <button class="lx-button lx-button--quiet" type="button" aria-label="俯仰减 1 度">
+                          −
+                        </button>
+                        <input
+                          id="vrPitch"
+                          class="lx-input"
+                          type="text"
+                          inputmode="decimal"
+                          autocomplete="off"
+                          required
+                        />
+                        <button class="lx-button lx-button--quiet" type="button" aria-label="俯仰加 1 度">
+                          +
+                        </button>
+                      </div>
+                    </div>
+                    <div class="lx-field">
+                      <label for="vrRoll">横滚 · °</label>
+                      <div class="number-stepper">
+                        <button class="lx-button lx-button--quiet" type="button" aria-label="横滚减 1 度">
+                          −
+                        </button>
+                        <input
+                          id="vrRoll"
+                          class="lx-input"
+                          type="text"
+                          inputmode="decimal"
+                          autocomplete="off"
+                          required
+                        />
+                        <button class="lx-button lx-button--quiet" type="button" aria-label="横滚加 1 度">
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="connection-actions">
+                  <button id="vrReanchor" type="button" class="lx-button" hidden disabled>
+                    按当前头显姿态重新固定
+                  </button>
+                  <button id="vrRecover" type="button" class="lx-button" disabled>
+                    找回 HUD
+                  </button>
+                </div>
+              </div>
+              <div class="lx-submit connection-actions">
+                <button id="vrApply" type="button" class="lx-button lx-button--primary" disabled>
+                  应用 VR 设置
+                </button>
+              </div>
+              <p id="vrStatus" class="lx-status" role="status" hidden></p>
+            </article>
+          </div>
+          <div id="connection-telemetry" class="connection-panel" hidden>
+            <article class="lx-surface">
+              <h2>通用遥测连接</h2>
+              <p id="connectionSource" class="lx-status" role="status">正在读取</p>
+              <dl class="lx-facts">
+                <div>
+                  <dt>游戏 UDP 入口</dt>
+                  <dd><code>127.0.0.1:20778</code></dd>
+                </div>
+              </dl>
+              <p id="connectionHint" class="muted"></p>
+              <div class="settings-disclosure" data-settings-disclosure>
+                <h3><button id="connectionHelp" type="button">接入说明</button></h3>
+                <div hidden>
+                  <p>iRacing 和 ACR 进入赛道后自动接入。</p>
+                  <p>
+                    F1 25：游戏数据格式选 2025，建议 60 Hz。在 SimHub 增加转发至
+                    <code>127.0.0.1:20778</code>
+                    ，保留已有目的地。
+                  </p>
+                  <p>地平线 6 既有 UDP 5300 接入不受下方模式影响。</p>
+                </div>
+              </div>
+              <div class="settings-disclosure" data-settings-disclosure>
+                <h3><button type="button">数据详情</button></h3>
+                <div hidden id="capabilities" class="capability-list"></div>
+              </div>
+            </article>
+            <article class="lx-surface">
+              <h2>地平线 6 遥测接入</h2>
+              <div id="fh6Mode">
+                <button type="button" data-segment="off" disabled>关闭</button>
+                <button type="button" data-segment="relay" disabled>直收与转发（推荐）</button>
+                <button type="button" data-segment="capture" disabled>管理员旁路采集</button>
+              </div>
+              <div id="fh6OffSettings" class="fh6-panel">
+                <p class="muted">关闭后，若游戏仍发往 SRO 的接收端口，请将游戏「数据输出」改回原接收地址。</p>
+              </div>
+              <div id="fh6RelaySettings" class="fh6-panel" hidden>
+                <p class="muted">
+                  将游戏「数据输出」设为
+                  <code>127.0.0.1</code>
+                  和接收端口；Pit House 等应用监听转发端口。
+                </p>
+                <div class="connection-fields">
+                  <label class="lx-field">
+                    <span>接收 · UDP 端口</span>
+                    <input
+                      id="fh6RelayListenPort"
+                      class="lx-input"
+                      type="text"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      aria-errormessage="fh6Error"
+                      disabled
+                    />
+                  </label>
+                  <label class="lx-field">
+                    <span>转发 · UDP 端口</span>
+                    <input
+                      id="fh6RelayForwardPort"
+                      class="lx-input"
+                      type="text"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      aria-errormessage="fh6Error"
+                      disabled
+                    />
+                  </label>
+                </div>
+              </div>
+              <div id="fh6CaptureSettings" class="fh6-panel" hidden>
+                <p class="muted">游戏「数据输出」直接发往原接收程序的地址和端口；启用旁路采集需要 Windows 管理员授权。</p>
+                <label class="lx-field">
+                  <span>采集目标 · UDP 端口（例如 Pit House 的 20066）</span>
+                  <input
+                    id="fh6CapturePort"
+                    class="lx-input"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    aria-errormessage="fh6Error"
+                    disabled
+                  />
+                </label>
+              </div>
+              <p id="fh6Status" class="lx-status" role="status">正在读取遥测设置…</p>
+              <p id="fh6Error" class="lx-status" data-tone="danger" role="alert" hidden></p>
+              <div class="lx-submit connection-actions">
+                <button id="fh6SavePorts" type="button" class="lx-button" hidden>仅保存端口</button>
+                <button id="fh6Apply" type="button" class="lx-button" disabled>
+                  应用采集方式
+                </button>
+              </div>
+            </article>
+          </div>
+          <div id="connection-obs" class="connection-panel" hidden>
+            <article class="lx-surface obs-card">
+              <h2>OBS 浏览器源</h2>
+              <p class="muted">将地址填入 OBS 的浏览器源；在 OBS 中调整位置。</p>
+              <div class="obs-address-row">
+                <label class="lx-field">
+                  <span>本地地址</span>
+                  <input id="obsAddress" class="lx-input" readonly />
+                </label>
+                <button id="copyObs" class="lx-button">复制地址</button>
+              </div>
+            </article>
+            <article class="lx-surface shortcut-card">
+              <h2>全局快捷键</h2>
+              <p id="shortcutGlobalStatus" class="lx-status" role="status">正在读取快捷键…</p>
+              <div class="shortcut-list">
+                <div class="shortcut-row" data-shortcut-action="layout">
+                  <dl class="lx-facts shortcut-row-heading">
+                    <div>
+                      <dt>编辑布局</dt>
+                      <dd><kbd id="shortcut-current-layout">读取中…</kbd></dd>
+                    </div>
+                  </dl>
+                  <label class="shortcut-draft">
+                    <span>新组合键</span>
+                    <input
+                      id="shortcut-input-layout"
+                      class="lx-input"
+                      data-shortcut-input="layout"
+                      readonly
+                      aria-describedby="shortcut-status-layout"
+                      placeholder="点击录入"
+                    />
+                  </label>
+                  <div class="shortcut-actions">
+                    <button class="lx-button" data-shortcut-record="layout" aria-pressed="false">录入</button>
+                    <button class="lx-button" data-shortcut-save="layout" disabled>保存</button>
+                    <button
+                      class="lx-button"
+                      data-shortcut-default="layout"
+                      aria-label="恢复默认快捷键 Control+Alt+M"
+                      title="恢复默认：Control+Alt+M"
+                    >
+                      默认
+                    </button>
+                    <button
+                      class="lx-button"
+                      data-shortcut-unbind="layout"
+                      aria-label="取消绑定编辑布局快捷键"
+                      disabled
+                    >
+                      取消绑定
+                    </button>
+                  </div>
+                  <p id="shortcut-status-layout" class="shortcut-status muted" role="status"></p>
+                </div>
+                <div class="shortcut-row" data-shortcut-action="visibility">
+                  <dl class="lx-facts shortcut-row-heading">
+                    <div>
+                      <dt>显示 / 隐藏桌面 HUD</dt>
+                      <dd><kbd id="shortcut-current-visibility">读取中…</kbd></dd>
+                    </div>
+                  </dl>
+                  <label class="shortcut-draft">
+                    <span>新组合键</span>
+                    <input
+                      id="shortcut-input-visibility"
+                      class="lx-input"
+                      data-shortcut-input="visibility"
+                      readonly
+                      aria-describedby="shortcut-status-visibility"
+                      placeholder="点击录入"
+                    />
+                  </label>
+                  <div class="shortcut-actions">
+                    <button class="lx-button" data-shortcut-record="visibility" aria-pressed="false">
+                      录入
+                    </button>
+                    <button class="lx-button" data-shortcut-save="visibility" disabled>保存</button>
+                    <button
+                      class="lx-button"
+                      data-shortcut-default="visibility"
+                      aria-label="恢复默认快捷键 Control+Alt+V"
+                      title="恢复默认：Control+Alt+V"
+                    >
+                      默认
+                    </button>
+                    <button
+                      class="lx-button"
+                      data-shortcut-unbind="visibility"
+                      aria-label="取消绑定显示 / 隐藏桌面 HUD 快捷键"
+                      disabled
+                    >
+                      取消绑定
+                    </button>
+                  </div>
+                  <p id="shortcut-status-visibility" class="shortcut-status muted" role="status"></p>
+                </div>
+                <div class="shortcut-row" data-shortcut-action="resetGPeak">
+                  <dl class="lx-facts shortcut-row-heading">
+                    <div>
+                      <dt>重置 G 峰值</dt>
+                      <dd><kbd id="shortcut-current-resetGPeak">读取中…</kbd></dd>
+                    </div>
+                  </dl>
+                  <label class="shortcut-draft">
+                    <span>新组合键</span>
+                    <input
+                      id="shortcut-input-resetGPeak"
+                      class="lx-input"
+                      data-shortcut-input="resetGPeak"
+                      readonly
+                      aria-describedby="shortcut-status-resetGPeak"
+                      placeholder="点击录入"
+                    />
+                  </label>
+                  <div class="shortcut-actions">
+                    <button class="lx-button" data-shortcut-record="resetGPeak" aria-pressed="false">
+                      录入
+                    </button>
+                    <button class="lx-button" data-shortcut-save="resetGPeak" disabled>保存</button>
+                    <button
+                      class="lx-button"
+                      data-shortcut-default="resetGPeak"
+                      aria-label="恢复默认快捷键 Control+Alt+G"
+                      title="恢复默认：Control+Alt+G"
+                    >
+                      默认
+                    </button>
+                    <button
+                      class="lx-button"
+                      data-shortcut-unbind="resetGPeak"
+                      aria-label="取消绑定重置 G 峰值快捷键"
+                      disabled
+                    >
+                      取消绑定
+                    </button>
+                  </div>
+                  <p id="shortcut-status-resetGPeak" class="shortcut-status muted" role="status"></p>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+        <section id="page-updates" class="page settings-page" hidden>
+          <h1>版本与更新</h1>
+          <article class="lx-surface update-card">
+            <div class="section-heading">
+              <div>
+                <h2>当前版本</h2>
+                <p id="updateCurrent">正在读取版本…</p>
+              </div>
+              <div id="updateCheckHost"><button id="updateCheck" class="lx-button lx-button--primary">检查更新</button></div>
+            </div>
+            <div id="updateStatus" class="lx-status" role="status" aria-live="polite">正在读取更新状态…</div>
+            <div
+              id="updateProgress"
+              class="lx-progress update-progress"
+              role="progressbar"
+              aria-label="更新进度"
+              hidden
+            >
+              <span></span>
+            </div>
+            <p id="updateProgressText" class="muted" hidden></p>
+            <div class="update-actions">
+              <button id="updateRelease" class="lx-button" hidden>在GitHub查看发布说明</button>
+            </div>
+            <p id="updateChecked" class="muted"></p>
+          </article>
+          <article id="updateReleaseCard" class="lx-surface update-card" hidden>
+            <div class="settings-disclosure" data-settings-disclosure>
+              <h3><button id="releaseNotesDisclosure" type="button"><span id="updateReleaseTitle">发布说明</span></button></h3>
+              <div hidden id="updateNotes" class="update-notes" tabindex="0" aria-label="更新日志"></div>
+            </div>
+            <div class="update-actions">
+              <button id="updateHotfix" class="lx-button">下载热更新</button>
+              <button id="updateSetup" class="lx-button" hidden>更新并重启</button>
+            </div>
+            <p id="updateImpact" class="muted">
+              热更新会刷新画面；完整更新会短暂关闭并重启应用。布局与设置保留，本地算法包停用，文件保留。
+            </p>
+          </article>
+          <article class="lx-surface update-card">
+            <h2>本地包</h2>
+            <p class="muted">导入本地算法、组件扩展或盘面包，先查看内容再应用。</p>
+            <button id="updateImport" class="lx-button">导入本地包…</button>
+            <div id="updatePending" class="update-preview" hidden>
+              <h3 id="updatePendingTitle"></h3>
+              <p id="updatePendingWarning"></p>
+              <ul id="updateDefinitions" class="component-definition-list"></ul>
+              <div class="settings-disclosure" data-settings-disclosure>
+                <h4><button type="button">文件详情</button></h4>
+                <ul hidden id="updateFiles" class="update-files"></ul>
+              </div>
+              <button id="updateApply" class="lx-button">应用此包</button>
+            </div>
+            <div id="updateActive" hidden>
+              <p id="updateActiveText" class="muted"></p>
+              <button id="updateClear" class="lx-button">恢复默认算法与组件</button>
+            </div>
+          </article>
+        </section>
+        <section id="page-support" class="page settings-page support-page" hidden>
+          <div class="task-page-heading"><h1>支持开发</h1></div>
+          <div id="supportDevelopment"></div>
+        </section>
+      </main>
+    </div>
+    <input type="file" id="layoutFile" accept=".json,application/json" hidden />
+    <script src="layout-preset.js"></script>
+    <script src="wheel-profile.js"></script>
+    <script src="layout.js"></script>
+    <script src="src/vendor/lixing-components/motion.js"></script>
+    <script src="src/vendor/lixing-components/components.js"></script>
+    <script src="ui-controls.js"></script>
+    <script src="device-view.js"></script>
+    <script src="setup.js"></script>
+    <script src="manager-status.js"></script>
+    <script src="manager.js"></script>
+    <script src="vr-manager.js"></script>
+    <script src="fh6-manager.js"></script>
+  </body>
+</html>

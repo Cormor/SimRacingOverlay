@@ -11,6 +11,12 @@ if(-not ('OverlayLifecyclePaths' -as [type])){[void][Reflection.Assembly]::Load(
 $mutex=Enter-OverlayLock
 try {
  Stop-OverlayWatcher $InstallPath;Stop-OverlayPendingStarts $InstallPath;Stop-OverlayRuntime $InstallPath -Pause
+ $vrLayerKey='HKCU:\Software\Khronos\OpenXR\1\ApiLayers\Implicit'
+ $vrManifest=Join-Path $InstallPath 'runtime\SimRacingOpenXR.json'
+ $vrLayerRegistry=Get-Item -LiteralPath $vrLayerKey -ErrorAction SilentlyContinue
+ if($vrLayerRegistry -and $vrLayerRegistry.GetValueNames() -contains $vrManifest){
+  Remove-ItemProperty -LiteralPath $vrLayerKey -Name $vrManifest
+ }
  # Delete only the installed program manifest; settings, layouts, downloaded faces,
  # Electron profile and diagnostics are intentionally retained.
  foreach($relative in $receipt.files){

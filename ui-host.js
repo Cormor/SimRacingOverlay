@@ -86,13 +86,18 @@
  subscriptions.push(window.desktopOverlay.onManagerState(value=>{sceneNative=value;updateSceneTools();if(!value.sceneInteractive)cancelSceneGesture();}));
  if(window.desktopOverlay.onSceneInputCancelled)subscriptions.push(window.desktopOverlay.onSceneInputCancelled(cancelSceneGesture));
  window.addEventListener('resize',invalidateSelection);
- function getLive(){const s=window.overlayDiagnostics?.getState()||{},input=window.overlayDiagnostics?.getHardwareStatus?.(),devices=input?.devices||[],wheelId=input?.hardware?.channels?.steering?.deviceId,wheel=devices.find(d=>d.id===wheelId);return {state:{connected:s.connected===true,game:s.game,hardware:input?.hardware??null,devices,buttons:wheel?.buttons||[]},ui:window.overlayDiagnostics?.getUi()||{},display:window.overlayDiagnostics?.getDisplay?.()??null};}
+ function getLive(){const s=window.overlayDiagnostics?.getState()||{},input=window.overlayDiagnostics?.getHardwareStatus?.(),devices=input?.devices||[],wheelId=input?.hardware?.channels?.steering?.deviceId,wheel=devices.find(d=>d.id===wheelId);return {state:{connected:s.connected===true,game:s.game,horizonRelay:s.horizonRelay,hardware:input?.hardware??null,devices,buttons:wheel?.buttons||[]},ui:window.overlayDiagnostics?.getUi()||{},display:window.overlayDiagnostics?.getDisplay?.()??null};}
  function resumeSavedFace(){if(disposed||!loaded)return;const request=window.WheelFaces?.retryCurrent?.();if(request){faceChanged();void request.finally(faceChanged);}}
  if(window.desktopOverlay.onDrawDemand)subscriptions.push(window.desktopOverlay.onDrawDemand(value=>{if(value)resumeSavedFace();}));
  window.OverlayUIHost={
   createComponentPreview:()=>window.ComponentPreviewBridge.create(),
   attachManager:target=>{if(disposed||!target||target.closed||target.location.origin!==location.origin||target.location.pathname!=='/manager.html')return false;child=target;notify();return true;},
-  open:page=>{if(disposed)return;resumeSavedFace();if(!loaded&&!layoutRequest)void load();if(child&&!child.closed){child.focus();child.OverlayManager?.navigate(page);return;}child=window.open('manager.html?page='+encodeURIComponent(page),'sro-manager','width=1440,height=960');},
+  open:(page,activate=true)=>{
+   if(disposed)return;resumeSavedFace();if(!loaded&&!layoutRequest)void load();
+   if(child&&!child.closed){if(activate)child.focus();child.OverlayManager?.navigate(page);return;}
+   const url='manager.html?page='+encodeURIComponent(page)+(activate?'':'&inactive=1');
+   child=window.open(url,'sro-manager','width=1440,height=960');
+  },
   managerClosed:()=>{child=null;cancelLoad();reference={active:false,paused:false,mode:'ghost'};applyReference();if(pendingLayout||!loaded)void load();},
   snapshot:()=>({layout:layoutSnapshot,loaded,loadError,revision,face:(()=>{const face=window.WheelFaces?.get();if(!face)return null;const profile=typeof activeFace!=='undefined'?activeFace:null;return {...face,geometry:profile?{size:profile.size||(typeof image!=='undefined'?[image.naturalWidth,image.naturalHeight]:null),center:profile.center,calibration:profile.calibration}:null};})()}),getLive,reloadLayout:load,refreshLayout:()=>{if(pendingLayout)void load();},
   applyDraft:value=>{cancelLoad();L.set({...value,stage:L.stage()});return layoutSnapshot;},

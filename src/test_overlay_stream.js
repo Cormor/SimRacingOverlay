@@ -57,27 +57,31 @@ const reconnect=f=>[...f.timers.values()].filter(t=>t.fn.name==='openStream').at
  if(process.argv.includes('--transport-only')){console.log('PASS: SSE ownership, disconnect fallback, layout and button notifications');return;}
  // Both native routes share capture identity; duplicates cannot extend life.
  const h=fixture();h.run("observeHardware({epoch:'A',sequence:1,ageMs:10,validForMs:100},{steering:{state:'valid',value:20,ageMs:10}},0)");
- assert.equal(h.run('steeringAt(80)'),20);h.run("observeHardware({epoch:'A',sequence:1,ageMs:0,validForMs:100},{steering:{state:'valid',value:99,ageMs:0}},80)");assert.equal(h.run('steeringAt(91)'),0);assert.equal(h.run('steeringValue(91)'),null,'neutral drawing pose is not a valid zero reading');
+ assert.equal(h.run('steeringAt(80)'),20);h.run("observeHardware({epoch:'A',sequence:1,ageMs:0,validForMs:100},{steering:{state:'valid',value:99,ageMs:0}},80)");assert.equal(h.run("hardwareValue('steering',91)"),null,'duplicates cannot renew measured hardware validity');
+ assert.equal(h.run('steeringAt(91)'),20,'drawing may hold the last reading without renewing hardware validity');
+ assert.equal(h.run('steeringValue(990)'),null,'the bounded display hold expires independently');
+ assert.equal(h.run('steeringAt(990)'),0,'expired drawing pose is not a valid zero reading');
  h.run("observeSteering({game:{available:true},gameSteeringAngle:45,hardware:{epoch:'A',sequence:0,ageMs:0,validForMs:100,channels:{steering:{state:'valid',value:99}}}},90)");assert.equal(h.run('steeringAt(91)'),45);
  h.run("observeHardware({epoch:'B',sequence:1,ageMs:0,validForMs:100},{steering:{state:'valid',value:30,ageMs:0}},100);observeHardware({epoch:'A',sequence:99,ageMs:0,validForMs:100},{steering:{state:'valid',value:99,ageMs:0}},110)");assert.equal(h.run('steeringAt(120)'),30);
  const status=fixture();status.stream().emit(1,{hardware:{epoch:'C',sequence:1,ageMs:5,validForMs:100,channels:{steering:{state:'valid',deviceId:'wheel',value:0,ageMs:5}}},devices:[{id:'wheel',ageMs:5,buttons:[17]}]});
  status.setNow(20);assert.equal(status.diag.getHardwareStatus().hardware.channels.steering.ageMs,25);assert.equal(status.diag.getHardwareStatus().devices.length,1);assert.deepEqual(Array.from(status.run('displayInputs(state,performance.now()).buttons')),[17]);
  status.setNow(80);status.stream().emit(2,{hardware:{epoch:'C',sequence:1,ageMs:0,validForMs:100,channels:{steering:{state:'valid',value:99,ageMs:0}}},devices:[{id:'wheel',ageMs:0}]});
- status.setNow(100);assert.equal(status.diag.getHardwareStatus().devices.length,0,'duplicate capture cannot refresh the tray summary');assert.equal(status.diag.getHardwareStatus().hardware.channels.steering.state,'stale');status.run("observeHardware({epoch:'C',sequence:2,validForMs:100},{steering:{state:'valid',value:10,ageMs:0}},100)");assert.deepEqual(Array.from(status.run('displayInputs(state,performance.now()).buttons')),[],'fresh fast angle cannot renew old button data');
+ status.setNow(100);assert.equal(status.diag.getHardwareStatus().devices.length,0,'duplicate capture cannot refresh the tray summary');assert.equal(status.diag.getHardwareStatus().hardware.channels.steering.state,'stale');status.run("observeHardware({epoch:'C',sequence:2,validForMs:100},{steering:{state:'valid',value:10,ageMs:0}},100)");assert.deepEqual(Array.from(status.run('displayInputs(state,performance.now()).buttons')),[17],'display may retain the last buttons');
+ status.setNow(995);assert.deepEqual(Array.from(status.run('displayInputs(state,performance.now()).buttons')),[],'fresh fast angle cannot renew old button data');
  // Queue delay precedes the callback. Increasing sequences cannot make it fresh.
  const delayed=fixture();delayed.setNow(250);
  delayed.stream().emit(1,{transport:{epoch:'fixture',publishedMs:1100},hardware:{epoch:'fixture',sequence:1,validForMs:100,ageMs:3,channels:{steering:{state:'valid',deviceId:'wheel',value:90,ageMs:3}}},devices:[{id:'wheel',ageMs:3,buttons:[17]}]});
  assert.equal(delayed.jobs[0].at,100,'model uses projected publication time, not the delayed callback');
- assert.equal(delayed.run('steeringValue(performance.now())'),null);assert.equal(delayed.diag.getHardwareStatus().devices.length,0);
+ assert.equal(delayed.run("hardwareValue('steering',performance.now())"),null);assert.equal(delayed.diag.getHardwareStatus().devices.length,0);
  const fast=delayed.events.find(e=>e.url==='/steering-events');
  fast.onmessage({data:JSON.stringify({transport:{epoch:'fixture',publishedMs:1110},epoch:'fixture',sequence:2,validForMs:100,ageMs:0,state:'valid',angle:100})});
- assert.equal(delayed.run('steeringValue(performance.now())'),null,'an old fast message cannot restart freshness');
+ assert.equal(delayed.run("hardwareValue('steering',performance.now())"),null,'an old fast message cannot restart freshness');
  delayed.setNow(260);fast.onmessage({data:JSON.stringify({transport:{epoch:'fixture',publishedMs:1260},epoch:'fixture',sequence:3,validForMs:100,ageMs:0,state:'valid',angle:110})});
  assert.equal(delayed.run('steeringValue(performance.now())'),110,'current fast input remains immediate');
  delayed.setNow(550);delayed.stream().emit(2,{transport:{epoch:'fixture',publishedMs:1100}});assert.equal(delayed.jobs.length,1,'expired publication never enters the calculation queue');
  const recalibrated=fixture();recalibrated.stream().emit(1,{hardware:{epoch:'fixture',sequence:1,validForMs:100,channels:{steering:{state:'valid',value:33,ageMs:0}}}});
  recalibrated.setNow(100);recalibrated.run("acceptClock({headers:{get:key=>key==='X-Overlay-Clock-Epoch'?'new-process':'1099'}},100,100)");
- assert.equal(recalibrated.run('steeringValue(performance.now())'),null,'a clock session change immediately invalidates old timed inputs');
+ assert.equal(recalibrated.run("hardwareValue('steering',performance.now())"),null,'a clock session change immediately invalidates old timed inputs');
  finish(recalibrated.jobs[0]);await tick();assert.equal(recalibrated.diag.getAssist().fresh,false,'a pre-calibration worker result cannot commit before another frame arrives');
  const recovered=fixture();recovered.stream().emit(1);recovered.run("resetTransportClock();requestClock('fixture',performance.now())");
  const beforeRecovery=recovered.requests.at(-1);recovered.run("resetTransportClock();requestClock('fixture',performance.now())");const afterRecovery=recovered.requests.at(-1);

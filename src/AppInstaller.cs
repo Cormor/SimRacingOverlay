@@ -54,7 +54,7 @@ internal static class AppInstaller
         object installed, recorded;
         return identity.TryGetValue("installed", out installed) && installed is bool && (bool)installed && identity.TryGetValue("root", out recorded) && recorded is string && String.Equals(full, Path.GetFullPath((string)recorded).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
     }
-    static int Update(string root, string migration, string attempt)
+    static int Update(string root, string migration, string attempt, bool activate)
     {
         // The native lifetime lock prevents repeated old-client clicks from
         // starting another install or replacing the active attempt receipt.
@@ -73,7 +73,7 @@ internal static class AppInstaller
                 UpdateState("preparing", "正在准备更新；完成后将自动重启。");
                 Execute(root, migration, false);
                 UpdateState("restarting", "文件已更新，正在重新启动应用…");
-                Restart(root);
+                Restart(root, activate);
                 return 0;
             } catch (Exception error) {
                 UpdateState("error", UserError(error));
@@ -167,10 +167,10 @@ internal static class AppInstaller
             }
         } finally { try { Directory.Delete(temporary, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
-    static void Restart(string root)
+    static void Restart(string root, bool activate = true)
     {
         ProcessStartInfo start = new ProcessStartInfo(Path.Combine(root, "runtime", "SimRacingLauncher.exe"));
-        start.Arguments = "--root " + Quote(root);
+        start.Arguments = "--root " + Quote(root) + (activate ? "" : " --no-activate");
         start.UseShellExecute = false;
         start.CreateNoWindow = true;
         Process.Start(start);
@@ -191,6 +191,7 @@ internal static class AppInstaller
             string root = Option(args, "--root", defaultRoot);
             string migration = Option(args, "--migration-source", null);
             bool restart = !uninstall && Array.IndexOf(args, "--restart") >= 0;
+            bool activate = Array.IndexOf(args, "--no-activate") < 0;
             // --root + --restart was the update entry in 1.6.0/1.6.1.
             // A real installed identity is mandatory before interpreting it as
             // a background in-place update; ordinary double-click stays a wizard.
@@ -198,9 +199,9 @@ internal static class AppInstaller
                 string attempt = Option(args, "--attempt-id", Guid.NewGuid().ToString("N"));
                 Guid parsed;
                 if (!Guid.TryParseExact(attempt, "N", out parsed)) throw new ArgumentException("Invalid update attempt identity.");
-                return Update(root, migration, attempt);
+                return Update(root, migration, attempt, activate);
             }
-            if (Array.IndexOf(args, "--quiet") >= 0) { Execute(root, migration, uninstall); if (restart) Restart(root); return 0; }
+            if (Array.IndexOf(args, "--quiet") >= 0) { Execute(root, migration, uninstall); if (restart) Restart(root, activate); return 0; }
             using (Form form = new Form()) {
                 form.Text = uninstall ? "卸载 SimRacingOverlay" : "安装 SimRacingOverlay";
                 form.Font = new Font("Microsoft YaHei UI", 10);

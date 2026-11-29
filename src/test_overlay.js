@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
-const calls=[],ctx=new Proxy({fillStyle:'#000'},{get(o,k){if(k in o)return o[k];if(k==='createRadialGradient'||k==='createLinearGradient')return ()=>({addColorStop(){}});if(k==='arc')return (...args)=>calls.push({kind:'arc',args});if(k==='fillRect')return (...rect)=>calls.push({kind:'fill',rect,color:o.fillStyle});if(k==='lineTo')return (...args)=>calls.push({kind:'line',args,color:o.strokeStyle});if(k==='moveTo')return (...args)=>calls.push({kind:'move',args});if(k==='roundRect')return (...rect)=>calls.push({kind:'rect',rect,color:o.fillStyle});if(k==='fillText')return function(t,x,y){calls.push({text:t,x,y,color:o.fillStyle});};return ()=>{};},set(o,k,v){o[k]=v;return true;}});
+const calls=[],ctx=new Proxy({fillStyle:'#000'},{get(o,k){if(k in o)return o[k];if(k==='createRadialGradient'||k==='createLinearGradient')return ()=>({addColorStop(){}});if(k==='arc')return (...args)=>calls.push({kind:'arc',args});if(k==='fillRect')return (...rect)=>calls.push({kind:'fill',rect,color:o.fillStyle});if(k==='stroke')return ()=>calls.push({kind:'stroke',color:o.strokeStyle});if(k==='lineTo')return (...args)=>calls.push({kind:'line',args,color:o.strokeStyle});if(k==='moveTo')return (...args)=>calls.push({kind:'move',args});if(k==='roundRect')return (...rect)=>calls.push({kind:'rect',rect,color:o.fillStyle});if(k==='fillText')return function(t,x,y){calls.push({text:t,x,y,color:o.fillStyle});};return ()=>{};},set(o,k,v){o[k]=v;return true;}});
 let now=1000;
-const sandbox={TelemetryClock:require('../telemetry-clock'),DrivingAssist:require('../assist.js'),document:{addEventListener(){},getElementById:()=>({getContext:()=>ctx})},Image:class{},URLSearchParams,location:{search:'?demo=1'},window:{addEventListener(){}},performance:{now:()=>now},requestAnimationFrame:()=>{},setTimeout:()=>{},fetch:()=>Promise.resolve({json:()=>({})}),console};
+const sandbox={TelemetryClock:require('../telemetry-clock'),DrivingAssist:require('../assist.js'),FeedbackResearch:require('../feedback-research'),document:{addEventListener(){},getElementById:()=>({getContext:()=>ctx})},Image:class{},URLSearchParams,location:{search:'?demo=1'},window:{addEventListener(){}},performance:{now:()=>now},requestAnimationFrame:()=>{},setTimeout:()=>{},fetch:()=>Promise.resolve({json:()=>({})}),console};
 vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'../overlay.js'),'utf8'),sandbox);
 function draw(fn,input){calls.length=0;sandbox.input=input;vm.runInContext(fn+'(input,true)',sandbox);return [...calls];}
 const state={game:{available:true,statuses:{absActive:true,tcActive:false,escActive:null}},handbrake:0};
@@ -25,8 +25,15 @@ const statuses=draw('statuses',state).map(x=>x.text);assert(!statuses.includes('
 console.log('PASS: ABS on/hold/off; input immutability; sustained single-wheel lock; recovery; stationary and normal-ABS exclusions; F1 25 signed wheel-slip display; requested indicator set.');
 
 calls.length=0;vm.runInContext('drivingUi({},false,{fresh:false})',sandbox);assert(!calls.some(x=>x.kind==='arc'&&x.args[2]===87),'no ambiguous needle frame in any state');assert(!calls.some(x=>['转向状态','推头','甩尾','转向平衡','待数据'].includes(x.text)));assert(!calls.some(x=>x.text?.includes('°')||x.text?.includes('行程余')),'auxiliary angles and redundant remaining-travel numbers are not rendered');
-calls.length=0;vm.runInContext('pedalAssist(930,{mode:"trend",severity:.4})',sandbox);assert(calls.some(x=>x.kind==='move'&&x.args[0]===911&&x.args[1]===406)&&calls.some(x=>x.kind==='line'&&x.args[0]===949&&x.args[1]===406),'release cue starts at TOP, extending down');
-console.log('PASS: persistent steering needle frame; no auxiliary degree/travel numbers; top-down pedal-release cue.');
+// Response colors surround the actual input, rather than a detached release cue.
+for(const [state,color] of [['green','#66f0c3'],['yellow','#ffc34e'],['red','#ff183c']]){
+ calls.length=0;sandbox.traction={state};
+ vm.runInContext('bar(930,50,"#fff","油门",true,traction)',sandbox);
+ assert(calls.some(x=>x.kind==='rect'&&x.rect[0]===911&&x.rect[1]===230&&x.rect[2]===38&&x.rect[3]===440));
+ assert(calls.some(x=>x.kind==='stroke'&&x.color===color));
+ assert(calls.some(x=>x.text===' 50%'),'actual pedal percentage is independent of response');
+}
+console.log('PASS: no needle frame or auxiliary angles; actual pedal input with three response border colors.');
 
 // Front rail is centred exactly at the needle pivot; rear rail is below the rim, not in side gutters.
 calls.length=0;vm.runInContext('drivingUi({},false,{fresh:false})',sandbox);
@@ -39,14 +46,14 @@ console.log('PASS: centred 480px unbacked front/rear rails; front aligned with p
 function label(state,severity){calls.length=0;sandbox.a={fresh:true,steering:{mode:'dynamic'},grip:{available:true,needle:.5},handling:{state,label:state==='oversteer'?'甩尾倾向':'推头倾向',severity,action:''}};vm.runInContext('steeringNeedle({},true,a)',sandbox);return calls.find(c=>c.text===aLabel(state));}
 function aLabel(state){return state==='oversteer'?'甩尾':'推头';}
 assert.notEqual(label('understeer',.2).color,label('understeer',.9).color);assert.notEqual(label('oversteer',.9).color,label('understeer',.9).color);
-calls.length=0;vm.runInContext('bar(70,50,"#fff","刹车",true);pedalAssist(70,{label:"松刹",mode:"release",severity:.5})',sandbox);
+calls.length=0;vm.runInContext('bar(70,50,"#fff","刹车",true,{state:"yellow"})',sandbox);
 assert(!calls.some(c=>c.text==='制动滑移'));assert(calls.some(c=>c.text===' 50%'),'actual pedal percentage retained');
-console.log('PASS: understeer/oversteer visible labels, severity-dependent palettes, cue card centered below pedal percentage.');
+console.log('PASS: understeer/oversteer visible labels, severity-dependent palettes, measured pedal percentage preserved.');
 
 // Current-response palette is independent of confidence; transitions affect presentation only.
 assert.equal(vm.runInContext('responseColor(0)',sandbox),'#ff183c');
 assert.equal(vm.runInContext('responseColor(1)',sandbox),'#66f0c3');
-const visual={fresh:true,grip:{needle:.7,axles:{front:{reserve:{value:.9,low:.7,high:1},support:1,reason:'realtime'}}},drive:{severity:.1},brake:null};
+const visual={fresh:true,grip:{needle:.7,axles:{front:{reserve:{value:.9,low:.7,high:1},support:1,reason:'realtime'}}},drive:{state:'yellow',observedAt:1000},brake:null};
 sandbox.visual=visual;vm.runInContext('presentation=null;presentationAt=null;presentationView(visual,1000)',sandbox);
 visual.grip.axles.front.reserve={value:.1,low:0,high:.3};visual.grip.needle=.1;
 const presented=vm.runInContext('presentationView(visual,1025)',sandbox);
@@ -64,26 +71,26 @@ assert(calls.some(c=>c.text==='推头'&&c.y===72));for(const label of ['转向�
 assert(!calls.some(c=>c.text==='收方向'));
 console.log('PASS: explicit push/rotate endpoint labels, tendency wording, no steering command.');
 // Each side is a FRONT/REAR pair, filling in one shared inward direction.
-const direction=(current,estimate=current,danger=0)=>({available:true,current,danger,estimate:{value:estimate,evidence:estimate===current?0:1}});
-function railDraw(part,side=0,unloaded=false){calls.length=0;sandbox.part=part;sandbox.side=side;sandbox.air=unloaded;vm.runInContext('wheelLateral(245,40,part,air,true,side)',sandbox);return [...calls];}
-const measured={directions:{lateral:direction(.25),longitudinal:direction(.75)}};
+function railDraw(value,side=0,unloaded=false,research=null){
+ calls.length=0;Object.assign(sandbox,{value,side,unloaded,research});
+ vm.runInContext('wheelLateral(245,40,value,unloaded,side,research)',sandbox);
+ return [...calls];
+}
+const measured=.25;
 let trace=railDraw(measured);
 assert(trace.some(c=>c.kind==='fill'&&c.rect[0]===150&&c.rect[2]===47.5&&c.rect[3]===18),'left rail fills inward from left');
 trace=railDraw(measured,1);assert(trace.some(c=>c.kind==='fill'&&c.rect[0]===292.5&&c.rect[2]===47.5),'right rail fills inward from right');
-const original=trace.filter(c=>c.kind==='fill');const fitted=structuredClone(measured);fitted.directions.lateral=direction(.25,0,1);trace=railDraw(fitted,1);
+const original=trace.filter(c=>c.kind==='fill');
+trace=railDraw(measured,1,false,{forceResponse:{lateral:{quality:1,gain:0}}});
 assert.deepEqual(trace.filter(c=>c.kind==='fill'),original,'outline inference never repaints the measured rail');
 trace=railDraw(measured,0,true);assert(trace.some(c=>c.kind==='rect'&&c.rect[2]===190&&c.rect[3]===18));assert(!trace.some(c=>c.kind==='fill'),'unload is a whole empty white outline');
-sandbox.rv={fresh:true,grip:{axles:{front:{sides:[{available:true,...measured},{available:true,...measured}],unloadedSides:[false,false]},rear:{sides:[{available:true,...measured},{available:true,...measured}],unloadedSides:[false,false]}}}};
 // Distinct four values catch front/rear and left/right swaps, not merely rectangle count.
-sandbox.rv.grip.axles.front.sides[0].directions={lateral:direction(.2)};
-sandbox.rv.grip.axles.front.sides[1].directions={lateral:direction(.4)};
-sandbox.rv.grip.axles.rear.sides[0].directions={lateral:direction(.6)};
-sandbox.rv.grip.axles.rear.sides[1].directions={lateral:direction(.8)};
+sandbox.rv={fresh:true,lateralSlip:[.2,.4,.6,.8]};
 calls.length=0;vm.runInContext('sideLateral(true,rv,0,245);sideLateral(true,rv,1,755)',sandbox);
 for(const [x,y,w] of [[150,25,38],[150,51,114],[774,25,76],[698,51,152]])assert(calls.some(c=>c.kind==='fill'&&Math.abs(c.rect[0]-x)<1e-8&&c.rect[1]===y&&Math.abs(c.rect[2]-w)<1e-8),'four tyre routing and symmetric fill');
 assert(!calls.some(c=>c.text?.includes('%')),'no false precision');
 assert(!calls.some(c=>c.kind==='rect'&&c.rect[2]<c.rect[3]),'no independent longitudinal arm');
-for(const x of [70,930]){calls.length=0;sandbox.px=x;vm.runInContext('pedalAssist(px,{severity:.5})',sandbox);assert(calls.some(c=>c.kind==='line'&&c.args[0]===x+19&&c.args[1]===450));}
+
 calls.length=0;vm.runInContext('drivingUi({},true,semantic)',sandbox);assert(!calls.some(c=>c.text?.includes('余度')||c.text?.includes('驱/刹')));
 calls.length=0;vm.runInContext('steeringNeedle({},true,{fresh:true,steering:{mode:"static",delta:20},grip:{available:true},handling:{}})',sandbox);assert.equal(calls.length,0);
 console.log('PASS: paired 190px lateral rails, upper front/lower rear, symmetric inward fill, outline-only inference, whole empty unloaded rail, no longitudinal arms, pedal border retained.');
@@ -115,8 +122,7 @@ sandbox.tg.packet=2;assert.equal(vm.runInContext('telemetryWaiting(tg,1720)',san
 assert(!fs.readFileSync(path.join(__dirname,'../overlay.js'),'utf8').includes('!assistView.fresh||!liveButtonLights'));
 console.log('PASS: pending follows game packets, not lights/assist freshness; brief gap tolerance; real stall and immediate recovery.');
 
-calls.length=0;sandbox.bodyPart={directions:{lateral:{available:true,current:.7,danger:.3,shared:true}}};
-vm.runInContext('wheelLateral(245,34,bodyPart,false,true,0)',sandbox);
+calls.length=0;vm.runInContext('wheelLateral(245,34,.7,false,0,{forceResponse:{lateral:{quality:.8,gain:-.2}}})',sandbox);
 assert(!calls.some(c=>c.text==='车身侧滑'),'shared observation must not add display text');
 
 assert.equal(vm.runInContext('shiftLightColors({available:true,shiftLights:{indicator:0}},1000).colors.filter(c=>c!=="#11171e").length',sandbox),0,'reported zero indicator is real OFF');
