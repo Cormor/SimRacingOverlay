@@ -39,8 +39,10 @@ static class SimHubTelemetry {
  }}
  static Dictionary<string,object> Map(object o){return o as Dictionary<string,object>;}
  static object Get(Dictionary<string,object> d,string k){object v;return d!=null&&d.TryGetValue(k,out v)?v:null;}
- static double? Num(Dictionary<string,object> d,string k){var v=Get(d,k);double n;if(v==null||!double.TryParse(Convert.ToString(v,System.Globalization.CultureInfo.InvariantCulture),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out n)||double.IsNaN(n)||double.IsInfinity(n))return null;return n;}
- static double? Range(Dictionary<string,object> d,string k,double lo,double hi){var v=Num(d,k);return v.HasValue&&v>=lo&&v<=hi?v:null;}
+ static double? Number(object value){double n;if(value==null||value is bool||!double.TryParse(Convert.ToString(value,CultureInfo.InvariantCulture),NumberStyles.Float,CultureInfo.InvariantCulture,out n)||double.IsNaN(n)||double.IsInfinity(n))return null;return n;}
+ static double? Num(Dictionary<string,object> d,string k){return Number(Get(d,k));}
+ static double? Bounded(object o,double lo,double hi){var v=Number(o);return v.HasValue&&v>=lo&&v<=hi?v:null;}
+ static double? Range(Dictionary<string,object> d,string k,double lo,double hi){return Bounded(Get(d,k),lo,hi);}
  static bool Flag(Dictionary<string,object> d,string k){var v=Get(d,k);if(v is bool)return (bool)v;var n=Num(d,k);return n==1;}
  static double? Divide(double? v,double d){return v.HasValue?(double?)(v.Value/d):null;}
  static double? Pressure(Dictionary<string,object> n,string name){var p=Range(n,name,0.1,1500);string unit=Convert.ToString(Get(n,"TyrePressureUnit")).ToLowerInvariant();if(unit=="kpa")return Divide(p,6.894757293);if(unit=="psi")return p<=150?p:null;if(unit=="bar")return p.HasValue&&p<11?(double?)(p.Value*14.5037738):null;return null;}
@@ -103,7 +105,7 @@ static class SimHubTelemetry {
      nextProbe=now+1000;
      try{
       data=json.Deserialize<Dictionary<string,object>>(Download(uri+probePath,deadline));
-      native=NativeMotionTelemetry.Supported(Map(Get(data,"NativeMotion")));
+      native=NativeMotionTelemetry.Supported(Map(Get(data,"NativeMotion")))||HasHorizon(Map(Get(data,"HorizonDataOut")));
       if(native)nextProbe=0;
      }catch{}
     }
@@ -147,7 +149,8 @@ static class SimHubTelemetry {
  }
 
  internal sealed class FrameCache {
-  const int LifetimeMs=1000;
+  readonly int lifetimeMs;
+  readonly string horizonSource;
   readonly string instance=Guid.NewGuid().ToString("N");
   string identity,lastFrame;
   double? lastNativeTime,probeTime;
@@ -156,20 +159,27 @@ static class SimHubTelemetry {
   long stamp=-1,epoch;
   int packet;
   bool stopped;
+  string horizonGame;
+  long horizonTime;
+  readonly double?[] horizonTravel=new double?[4];
+  double?[] horizonExtension=new double?[4];
   object cached;
+  internal FrameCache(string horizonSource="SimHub-Horizon-Data-Out",int lifetimeMs=1000){
+   this.horizonSource=horizonSource;this.lifetimeMs=lifetimeMs;
+  }
   internal long? LastSampleAt{get{return stamp>=0?(long?)stamp:null;}}
   internal bool Stopped{get{return stopped;}}
 
-  bool Fresh(long now,long nativeAt){return stamp>nativeAt&&now>=stamp&&now-stamp<LifetimeMs;}
+  bool Fresh(long now,long nativeAt){return stamp>nativeAt&&now>=stamp&&now-stamp<lifetimeMs;}
   internal object Current(long now,long nativeAt=-1){return cached!=null&&Fresh(now,nativeAt)?cached:Unavailable;}
 
   static int OrderDelta(long next,long prior,bool native){
    return native?unchecked((int)((uint)next-(uint)prior)):next.CompareTo(prior);
   }
   bool ConfirmsRestart(long order,double? producerTime,bool native,long now){
-   if(!stopped&&now-stamp<LifetimeMs)return false;
+   if(!stopped&&now-stamp<lifetimeMs)return false;
    int delta=probeOrder.HasValue?OrderDelta(order,probeOrder.Value,native):0;
-   if(!probeOrder.HasValue||now-probeAt>=LifetimeMs||delta<0||producerTime<probeTime){
+   if(!probeOrder.HasValue||now-probeAt>=lifetimeMs||delta<0||producerTime<probeTime){
     probeOrder=order;probeTime=producerTime;probeAt=now;return false;
    }
    return now>probeAt&&delta>0;
@@ -181,34 +191,111 @@ static class SimHubTelemetry {
     cached=null;probeOrder=null;stopped=true;return Unavailable;
    }
    var raw=Map(Get(data,"NativeMotion"));
-   bool native=NativeMotionTelemetry.Supported(raw);
+   var horizon=Map(Get(data,"HorizonDataOut"));
+   bool native=NativeMotionTelemetry.Supported(raw),isHorizon=HasHorizon(horizon),producerClock=native||isHorizon;
+   string game=Convert.ToString(Get(data,"GameName"));
+   if(isHorizon){
+    horizonGame=game;
+    if(Unsigned(horizon,"before")!=Unsigned(horizon,"frame"))return null;
+    if(Num(horizon,"active")!=1||Flag(data,"GamePaused")||Flag(data,"GameInMenu")){
+     cached=null;probeOrder=null;stopped=true;return Unavailable;
+    }
+    if(!Range(horizon,"speed",0,650/3.6).HasValue)return null;
+   }else if(!native&&!string.IsNullOrEmpty(horizonGame)&&game==horizonGame){
+    // A failed property read cannot refresh the same Horizon session from generic defaults.
+    return null;
+   }else horizonGame=null;
    if(native&&!NativeMotionTelemetry.Coherent(raw))return null;
 
    // Game name contributes to identity only, never schema or source selection.
-   string nextIdentity=string.Join("|",channel,native?"motion":"generic",Convert.ToString(Get(data,"GameName")),
+   string nextIdentity=string.Join("|",channel,native?"motion":isHorizon?"horizon":"generic",game,
     Convert.ToString(Get(data,"SessionId")),Convert.ToString(Get(n,"CarModel")),
     native?Convert.ToString(Get(raw,"session")):"",
-    native?Convert.ToString(Get(raw,"playerCarIndex")):"");
+    native?Convert.ToString(Get(raw,"playerCarIndex")):isHorizon?Convert.ToString(Get(horizon,"car")):"");
    bool same=nextIdentity==identity;
-   uint? nextNativeTick=native?(uint?)Num(raw,"frame").Value:null;
+   uint? nextNativeTick=native?(uint?)Num(raw,"frame").Value:isHorizon?Unsigned(horizon,"frame"):null;
    double? nextNativeTime=native?Num(raw,"time"):null;
-   string nextFrame=native?nextNativeTick.Value.ToString(CultureInfo.InvariantCulture):
+   string nextFrame=producerClock?nextNativeTick.Value.ToString(CultureInfo.InvariantCulture):
     Convert.ToString(Get(data,"FrameTimeUTC")??Get(data,"FrameTime"));
    if(string.IsNullOrEmpty(nextFrame)||same&&nextFrame==lastFrame)return null;
    DateTimeOffset ordered;
    long? nextOrder=nextNativeTick.HasValue?(long?)nextNativeTick.Value:
     DateTimeOffset.TryParse(nextFrame,CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out ordered)?(long?)ordered.UtcTicks:null;
    if(same&&nextOrder.HasValue&&lastOrder.HasValue){
-    int delta=OrderDelta(nextOrder.Value,lastOrder.Value,native);
-    if(delta==0||delta<0&&!ConfirmsRestart(nextOrder.Value,nextNativeTime,native,now))return null;
+    int delta=OrderDelta(nextOrder.Value,lastOrder.Value,producerClock);
+    if(delta==0||delta<0&&!ConfirmsRestart(nextOrder.Value,nextNativeTime,producerClock,now))return null;
    }
    bool rewound=same&&nextNativeTime.HasValue&&lastNativeTime.HasValue&&nextNativeTime.Value<lastNativeTime.Value;
-   if(!same||stopped||!Fresh(now,nativeAt)||rewound)epoch++;
-   var result=Normalize(data,n,raw,native,now,receivedAt,++packet,instance+":"+epoch);
+   bool reset=!same||stopped||!Fresh(now,nativeAt)||rewound;
+   if(reset)epoch++;
+   object result;
+   if(isHorizon){
+    int elapsed=reset?0:OrderDelta(nextOrder.Value,lastOrder.Value,true);
+    horizonTime=reset?0:horizonTime+elapsed;
+    if(reset)Array.Clear(horizonExtension,0,horizonExtension.Length);
+    result=NormalizeHorizon(horizon,horizonTravel,horizonExtension,elapsed,horizonTime,receivedAt,++packet,instance+":"+epoch,horizonSource);
+   }else {result=Normalize(data,n,raw,native,now,receivedAt,++packet,instance+":"+epoch);}
    identity=nextIdentity;lastFrame=nextFrame;lastOrder=nextOrder;lastNativeTime=nextNativeTime;
    stopped=false;probeOrder=null;cached=result;stamp=now;
    return result;
   }
+ }
+ static uint? Unsigned(Dictionary<string,object> d,string key){
+  var n=Range(d,key,0,uint.MaxValue);return n.HasValue&&Math.Floor(n.Value)==n.Value?(uint?)n.Value:null;
+ }
+ static bool HasHorizon(Dictionary<string,object> d){
+  return Unsigned(d,"frame").HasValue&&Unsigned(d,"before").HasValue&&Unsigned(d,"car").HasValue&&
+   (Unsigned(d,"active")==0||Unsigned(d,"active")==1)&&Get(d,"combined") is System.Collections.IList;
+ }
+ static double? HorizonCorner(Dictionary<string,object> d,string key,int index,double min,double max){
+  var a=Get(d,key) as System.Collections.IList;
+  return a!=null&&a.Count==4?Bounded(a[index],min,max):null;
+ }
+ static double[] HorizonVector(Dictionary<string,object> d,string key,double limit,double scale=1){
+  var values=Get(d,key) as System.Collections.IList;
+  if(values==null||values.Count!=3)return null;
+  return Vector(Divide(Bounded(values[0],-limit,limit),scale),Divide(Bounded(values[1],-limit,limit),scale),Divide(Bounded(values[2],-limit,limit),scale));
+ }
+ static object NormalizeHorizon(Dictionary<string,object> h,double?[] priorTravel,double?[] extension,int elapsed,long sampleTime,long receivedAt,int packet,string streamEpoch,string source){
+  string[] keys={"FL","FR","RL","RR"};var wheels=new object[4];bool hasSlip=false;
+  for(int i=0;i<4;i++){
+   var longitudinal=HorizonCorner(h,"longitudinal",i,-100,100);
+   var lateral=HorizonCorner(h,"lateral",i,-100,100);
+   var combined=HorizonCorner(h,"combined",i,-100,100);
+   hasSlip=hasSlip||longitudinal.HasValue||lateral.HasValue||combined.HasValue;
+   var rumble=HorizonCorner(h,"rumbleStrip",i,0,1);
+   var fraction=HorizonCorner(h,"suspension",i,0,1);var travel=HorizonCorner(h,"suspensionMeters",i,-2,2);
+   // Establish the actual zero in metres only when this corner reaches the
+   // game's reported full-extension stop in the current vehicle session.
+   if(fraction==0&&travel.HasValue&&!extension[i].HasValue)extension[i]=travel;
+   var suspensionVelocity=elapsed>0&&elapsed<=150?(travel-priorTravel[i])*1000/elapsed:null;
+   priorTravel[i]=travel;
+   if(Math.Abs(suspensionVelocity??double.PositiveInfinity)>20)suspensionVelocity=null;
+   wheels[i]=new {key=keys[i],load=(double?)null,fx=(double?)null,fy=(double?)null,ratio=(double?)null,angle=(double?)null,
+    normalizedSlip=new {longitudinal,lateral,combined},slipFeedback=combined,omega=HorizonCorner(h,"omega",i,-5000,5000),
+    suspensionTravelRaw=fraction,suspensionTravelMeters=travel,suspensionVelocity,
+    shockDeflectionM=travel-extension[i],shockVelocityMs=extension[i].HasValue?suspensionVelocity:null,
+    onRumbleStrip=rumble.HasValue?(bool?)(rumble.Value==1):null,temperatureC=HorizonCorner(h,"temperature",i,-80,250),temperatureRaw=HorizonCorner(h,"temperatureRaw",i,1,600)};
+  }
+  var displayed=Convert.ToString(Get(h,"displayGear"),CultureInfo.InvariantCulture);
+  var gear=Unsigned(h,"gear");
+  object canonicalGear=displayed=="R"?(object)(-1):displayed=="N"?(object)0:
+    gear.HasValue&&gear.Value>0&&gear.Value<=10?(object)(int)gear.Value:null;
+  var turns=HorizonVector(h,"angularVelocity",100);
+  return new Dictionary<string,object>{
+   {"available",true},{"source",source},{"telemetryVersion",2},{"optionalVersion",1},{"packet",packet},
+   {"carModel","Car_"+Unsigned(h,"car").Value.ToString(CultureInfo.InvariantCulture)},{"sampleTime",sampleTime},
+   {"sampleTimeKind","producer-session"},{"nativePacket",Unsigned(h,"frame")},{"receivedAt",receivedAt},{"streamEpoch",streamEpoch},
+   {"speedKmh",Range(h,"speed",0,650/3.6)*3.6},{"rpm",Range(h,"rpm",0,40000)},{"maxRpm",Range(h,"maxRpm",1,40000)},{"gear",canonicalGear},
+   {"gas",Divide(Range(h,"gas",0,255),255)},{"brake",Divide(Range(h,"brake",0,255),255)},
+   {"clutch",Divide(Range(h,"clutch",0,255),255)},{"handbrake",Divide(Range(h,"handbrake",0,255),255)},
+   {"steerInput",Divide(Range(h,"steer",-127,127),127)},{"wheels",wheels},{"accGFrame","body"},
+   {"accG",HorizonVector(h,"acceleration",294,9.80665)},{"localVelocity",HorizonVector(h,"localVelocity",250)},
+   {"angularVelocity",turns},{"yawRate",turns==null?(double?)null:turns[1]},
+   {"paused",false},{"inMenu",false},{"capabilities",new {forces=false,loads=false,slipFeedback=hasSlip,normalizedSlip=hasSlip,decelerationSampleGapMs=150}},
+   {"statuses",new {absActive=(bool?)null,tcActive=(bool?)null,escActive=(bool?)null}},
+   {"fieldPolicy","Horizon Data Out FL/FR/RL/RR; game-normalized slip channels; no wheel force or real tyre angles"}
+  };
  }
  static object Normalize(Dictionary<string,object> data,Dictionary<string,object> n,Dictionary<string,object> raw,
   bool native,long sampleTime,long receivedAt,int packet,string streamEpoch){

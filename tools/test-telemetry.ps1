@@ -12,7 +12,7 @@ function Check($name,$sources,$arguments){
  if($LASTEXITCODE -ne 0){throw "$name failed"}
 }
 Check 'Sources' @('TestTelemetrySourceSelection','TelemetrySourceSelection') @()
-Check 'Udp' @('TestNativeUdpTelemetry','NativeUdpTelemetry','NativeMotionTelemetry') @()
+Check 'Udp' @('TestNativeUdpTelemetry','NativeUdpTelemetry','NativeMotionTelemetry','SimHubTelemetry') @()
 Check 'Physics' @('TestPhysicsTelemetry','PhysicsTelemetry') @((Join-Path $out 'physics.json'))
 $fixture=Join-Path $out 'simhub-input.json'
 [IO.File]::WriteAllText($fixture,'{"NewData":{}}')

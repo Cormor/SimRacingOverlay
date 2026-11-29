@@ -8,7 +8,22 @@ class TestNativeUdpTelemetry {
  static byte[] Packet(int id,int size,uint frame,ulong session){var b=new byte[size];Array.Copy(BitConverter.GetBytes((ushort)2025),b,2);b[5]=1;b[6]=(byte)id;Array.Copy(BitConverter.GetBytes(session),0,b,7,8);F(b,15,frame/60f);Array.Copy(BitConverter.GetBytes(frame),0,b,19,4);Array.Copy(BitConverter.GetBytes(frame),0,b,23,4);return b;}
  static byte[] Motion(uint frame,ulong session){var b=Packet(13,273,frame,session);for(int i=0;i<4;i++){F(b,77+i*4,20+i);F(b,93+i*4,(i+1)*.1f);F(b,109+i*4,(i+1)*.01f);F(b,125+i*4,100*(i+1));F(b,141+i*4,200*(i+1));F(b,201+i*4,3000+i*100);}F(b,161,2);F(b,169,20);F(b,197,.1f);return b;}
  static Dictionary<string,object> Map(object o){return new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(new JavaScriptSerializer().Serialize(o));}
+ static void CheckHorizon(){
+  var stream=new HorizonPacketStream();
+  var bytes=new byte[324];
+  bytes[0]=1;bytes[4]=1;bytes[212]=12;bytes[319]=1;bytes[320]=unchecked((byte)-127);
+  F(bytes,8,8000);F(bytes,16,3000);F(bytes,256,20);
+  Check(stream.Ingest(bytes,100,200), "FH6 active Data Out packet accepted");
+  var sample=Map(stream.Current(101));
+  Check((string)sample["source"]=="UDP-Horizon-Data-Out"&&Convert.ToDouble(sample["speedKmh"])==72
+   &&Convert.ToDouble(sample["steerInput"])==-1&&Convert.ToInt32(sample["gear"])==1,
+   "FH6 speed, gear and signed steering normalized");
+  Check(!stream.Ingest(bytes,110,210),"FH6 duplicate does not refresh sample");
+  bytes[0]=0;bytes[4]=2;
+  Check(!stream.Ingest(bytes,120,220)&&stream.Current(121)==null,"FH6 stop invalidates sample");
+ }
  static void Main(string[] args){
+  CheckHorizon();
   var s=new MotionPacketStream();
   var world=Packet(0,1349,10,1);F(world,29+12,0);F(world,29+20,20);Array.Copy(BitConverter.GetBytes((short)32767),0,world,29+28,2);Array.Copy(BitConverter.GetBytes((short)32767),0,world,29+30,2);F(world,29+36,1);F(world,29+40,-.5f);s.Ingest(world,1000);
   var car=Packet(6,1352,10,1);F(car,31,.6f);F(car,39,.2f);car[44]=5;Array.Copy(BitConverter.GetBytes((ushort)10000),0,car,45,2);for(int i=0;i<4;i++){F(car,69+i*4,24+i);car[63+i]=80;}s.Ingest(car,1000);
