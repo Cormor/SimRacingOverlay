@@ -203,14 +203,100 @@ sealed class MotionPacketStream {
  }}
 }
 
+// Forza Horizon Data Out on the existing SRO loopback listener.
+sealed class HorizonPacketStream {
+ internal const int PacketSize=324;
+ internal const string Source="UDP-Horizon-Data-Out";
+ const int LifetimeMs=400;
+ readonly object gate=new object();
+ internal readonly int Port;
+ readonly string channel,transport;
+ public HorizonPacketStream(int port=20778,string transport="loopback-udp"){Port=port;this.transport=transport;channel=transport+":"+port;}
+ SimHubTelemetry.FrameCache frames=new SimHubTelemetry.FrameCache(Source,LifetimeMs);
+ long received,accepted,rejected;
+ uint? activeTick,stopTick;
+ long lastStopAt;
+ string sender;
+ static int TickDelta(uint next,uint last){return unchecked((int)(next-last));}
+ static double? Float(byte[] bytes,int offset){
+  double value=BitConverter.ToSingle(bytes,offset);
+  return double.IsNaN(value)||double.IsInfinity(value)?(double?)null:value;
+ }
+ static object[] Floats(byte[] bytes,int offset,int count){
+  var result=new object[count];
+  for(int i=0;i<count;i++)result[i]=Float(bytes,offset+i*4);
+  return result;
+ }
+ public object Current(long now){lock(gate){return frames.Current(now) as Dictionary<string,object>;}}
+ void ClearSession(){
+  frames=new SimHubTelemetry.FrameCache(Source,LifetimeMs);
+  activeTick=null;stopTick=null;sender=null;
+ }
+ public void Clear(){lock(gate){ClearSession();}}
+ public bool Ingest(byte[] bytes,long now,long receivedAt,string endpoint="local"){lock(gate){
+  received++;
+  if(bytes==null||bytes.Length!=PacketSize){rejected++;return false;}
+  int active=BitConverter.ToInt32(bytes,0),car=BitConverter.ToInt32(bytes,212);
+  uint tick=BitConverter.ToUInt32(bytes,4);
+  double? speed=Float(bytes,256),maxRpm=Float(bytes,8);
+  if((active!=0&&active!=1)||active==1&&(car<0||!speed.HasValue||speed<0||speed>650/3.6)){
+   rejected++;return false;
+  }
+  if(sender!=null&&sender!=endpoint){
+   if(active==0||frames.Current(now) is Dictionary<string,object>){rejected++;return false;}
+   ClearSession();
+  }
+  if(active==0){
+   if(activeTick.HasValue&&TickDelta(tick,activeTick.Value)<0){rejected++;return false;}
+   stopTick=tick;lastStopAt=now;
+  }else if(stopTick.HasValue&&now-lastStopAt<LifetimeMs&&TickDelta(tick,stopTick.Value)<=0){
+   rejected++;return false;
+  }
+  var packet=new Dictionary<string,object>{
+   {"active",active},{"car",car},{"before",tick},{"frame",tick},
+   {"speed",speed},{"maxRpm",maxRpm},{"rpm",Float(bytes,16)},
+   {"acceleration",Floats(bytes,20,3)},{"localVelocity",Floats(bytes,32,3)},{"angularVelocity",Floats(bytes,44,3)},
+   {"suspension",Floats(bytes,68,4)},{"longitudinal",Floats(bytes,84,4)},{"omega",Floats(bytes,100,4)},
+   {"rumbleStrip",Enumerable.Range(0,4).Select(i=>(object)BitConverter.ToInt32(bytes,116+i*4)).ToArray()},
+   {"lateral",Floats(bytes,164,4)},{"combined",Floats(bytes,180,4)},{"suspensionMeters",Floats(bytes,196,4)},
+   {"temperatureRaw",Floats(bytes,268,4)},
+   {"temperature",Enumerable.Range(0,4).Select(i=>(object)((Float(bytes,268+i*4)-32)*5/9)).ToArray()},{"gas",(int)bytes[315]},{"brake",(int)bytes[316]},
+   {"clutch",(int)bytes[317]},{"handbrake",(int)bytes[318]},{"gear",(int)bytes[319]},
+   {"displayGear",bytes[319]==0?"R":bytes[319]==11?"N":null},{"steer",(int)unchecked((sbyte)bytes[320])}
+  };
+  var sample=frames.Observe(new Dictionary<string,object>{
+   {"GameRunning",active==1},{"NewData",new Dictionary<string,object>()},{"HorizonDataOut",packet}
+  },now,receivedAt,channel) as Dictionary<string,object>;
+  if(sample==null){if(active!=0)rejected++;return false;}
+  activeTick=tick;stopTick=null;sender=endpoint;
+  sample["transport"]=new {kind=transport,port=Port,packetFormat="horizon-data-out-324"};
+  accepted++;return true;
+ }}
+ public object Diagnostics(long now,out bool live,string error=null){lock(gate){
+  live=frames.Current(now) is Dictionary<string,object>;
+  var last=frames.LastSampleAt;
+  return new {port=Port,listening=error==null,error,state=error!=null?"unavailable":live?"available":frames.Stopped?"stopped":last.HasValue?"expired":"waiting",
+   received,accepted,rejected,lastSampleAgeMs=last.HasValue?(long?)Math.Max(0,now-last.Value):null};
+ }}
+}
+
 static class NativeUdpTelemetry {
  static readonly MotionPacketStream stream=new MotionPacketStream();
+ static readonly HorizonPacketStream horizon=new HorizonPacketStream();
  // Null means the listener is open; the startup state is not yet listening.
  static volatile string listenerError="Starting";
  static volatile Tuple<string,long> lastListenerError;
  static long ClockMs(){return (long)(Stopwatch.GetTimestamp()*1000.0/Stopwatch.Frequency);}
- public static object Current(){return stream.Current(ClockMs());}
- public static Dictionary<string,object> Diagnostics(out object health){return stream.Diagnostics(listenerError,lastListenerError,out health);}
+ public static object Current(){var now=ClockMs();return stream.Current(now)??horizon.Current(now);}
+ public static Dictionary<string,object> Diagnostics(out object health){
+  var error=listenerError;
+  var result=stream.Diagnostics(error,lastListenerError,out health);
+  bool horizonLive;
+  var horizonHealth=horizon.Diagnostics(ClockMs(),out horizonLive,error);
+  result["horizon"]=horizonHealth;
+  if(horizonLive&&stream.Current(ClockMs())==null)health=horizonHealth;
+  return result;
+ }
  public static void Start(){new Thread(Listen){IsBackground=true,Name="read-only native UDP telemetry"}.Start();}
  static void Listen(){
   while(true){
@@ -222,12 +308,15 @@ static class NativeUdpTelemetry {
      var remote=new IPEndPoint(IPAddress.Any,0);
      while(true){
       var data=udp.Receive(ref remote);
-      if(IPAddress.IsLoopback(remote.Address))stream.Ingest(data,ClockMs(),DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+      if(!IPAddress.IsLoopback(remote.Address))continue;
+      long now=ClockMs(),receivedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+      if(data.Length==HorizonPacketStream.PacketSize)horizon.Ingest(data,now,receivedAt,remote.ToString());
+      else stream.Ingest(data,now,receivedAt);
      }
     }
    }catch(SocketException e){
     string error=e.SocketErrorCode==SocketError.AddressAlreadyInUse?"port-in-use":"udp-socket-error";
-    lastListenerError=Tuple.Create(error,ClockMs());listenerError=error;stream.Clear();
+    lastListenerError=Tuple.Create(error,ClockMs());listenerError=error;stream.Clear();horizon.Clear();
     Thread.Sleep(1000);
    }
   }

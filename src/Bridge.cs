@@ -240,7 +240,7 @@ class Bridge {
   var result=NativeUdpTelemetry.Diagnostics(out udpHealth);
   result["selection"]=new {state,source,publishedAgeMs=ageMs};
   result["sources"]=new {
-   udp=new {selected=Selected(state,source,"UDP-native-motion"),health=udpHealth},
+   udp=new {selected=Selected(state,source,"UDP-native-motion",HorizonPacketStream.Source),health=udpHealth},
    iRacing=new {selected=Selected(state,source,"iRacing-SDK"),health=IRacingTelemetry.Diagnostics()},
    acr=new {selected=Selected(state,source,"acpmf_physics"),health=PhysicsDiagnostics()},
    simHub=new {selected=Selected(state,source,"SimHub-generic","SimHub-native-motion"),health=SimHubTelemetry.Diagnostics()}
@@ -308,6 +308,12 @@ class Bridge {
  internal static Dictionary<string,object> ProjectState(InputSnapshot snapshot,Dictionary<string,object> game,double now,long timestamp){
   bool live=object.Equals(Get(game,"available"),true);
   var gameSteering=GameNumber(game,"steeringWheelAngle",-20,20)*180/Math.PI;
+  if(!gameSteering.HasValue&&!object.Equals(Get(game,"paused"),true)&&!object.Equals(Get(game,"inMenu"),true))
+  {
+   // Normalized input drives the HUD illustration only. It has no angular unit.
+   var steerInput=GameNumber(game,"steerInput",-1,1);
+   gameSteering=45*steerInput*(1+steerInput*steerInput);
+  }
   var gameThrottle=GameNumber(game,"gas",0,1)*100;
   var gameBrake=GameNumber(game,"brake",0,1)*100;
   var gameHandbrake=GameNumber(game,"handbrake",0,1)*100;
