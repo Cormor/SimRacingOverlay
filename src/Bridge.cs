@@ -229,8 +229,8 @@ class Bridge {
   if(!object.Equals(Get(game,"available"),true))return null;
   var source=Get(game,"source") as string;
   switch(source){
-   case "UDP-native-motion":case "iRacing-SDK":case "acpmf_physics":
-   case "SimHub-generic":case "SimHub-native-motion":return source;
+   case "UDP-native-motion":case HorizonPacketStream.Source:case "iRacing-SDK":case "acpmf_physics":
+   case "SimHub-generic":case "SimHub-native-motion":case "SimHub-Horizon-Data-Out":return source;
    default:return null;
   }
  }
@@ -243,12 +243,12 @@ class Bridge {
    udp=new {selected=Selected(state,source,"UDP-native-motion",HorizonPacketStream.Source),health=udpHealth},
    iRacing=new {selected=Selected(state,source,"iRacing-SDK"),health=IRacingTelemetry.Diagnostics()},
    acr=new {selected=Selected(state,source,"acpmf_physics"),health=PhysicsDiagnostics()},
-   simHub=new {selected=Selected(state,source,"SimHub-generic","SimHub-native-motion"),health=SimHubTelemetry.Diagnostics()}
+   simHub=new {selected=Selected(state,source,"SimHub-generic","SimHub-native-motion","SimHub-Horizon-Data-Out"),health=SimHubTelemetry.Diagnostics()}
   };
   return result;
  }
- static bool? Selected(string state,string source,string name,string alternative=null){
-  return state=="selected"?(bool?)(source==name||source==alternative):state=="no-source"?(bool?)false:null;
+ static bool? Selected(string state,string source,string name,string alternative=null,string extra=null){
+  return state=="selected"?(bool?)(source==name||source==alternative||source==extra):state=="no-source"?(bool?)false:null;
  }
  static int I(byte[] data,int offset){return BitConverter.ToInt32(data,offset);}
  static Dictionary<string,object> Game(){
