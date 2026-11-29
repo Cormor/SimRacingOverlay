@@ -142,5 +142,171 @@
     evidence:{beta,betaRate,yawRate:yaw,pathYawRate:pathYaw,yawAcceleration:yawAccel,curvatureRate,roadAngleError:angleError,angleErrorWeight:errorWeight,steer,steerRate,curvature:yaw/speed,neutralYawRate:neutralYaw,roadWheelAngle:geo?.angle??null,wheelbaseM:geo?.wheelbase??null,geometrySource:geo?.source??null,geometryUncertainty:geo?.uncertainty??null,realizedRatio:realized,steeringDeficit:deficit,rearDivergence:divergence,outwardSideslip:outward,speed,at:now,referenceLoad:aRef,peakLoad:this.aPeak,learnedRatioWheelbase:this.k}};
   }
  }
- const api={Observer,geometry};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.ChassisResponse=api;
+ const SLIP_FEEDBACK='normalized-tyre-slip';
+ function fitCoefficients(rows,axis){
+  // Fit the dimensionless lateral velocity in the car frame. In the low-slip
+  // region tan(alpha) is linear in tyre feedback; yaw / forward speed has units 1/m.
+  const predictors=row=>axis==='front'?[row.front,-row.curvature,row.steer]:[row.rear,row.curvature];
+  const dimensions=axis==='front'?3:2;
+  const matrix=Array.from({length:dimensions},()=>Array(dimensions+1).fill(0));
+  for(const row of rows){
+   const x=predictors(row);
+   for(let i=0;i<dimensions;i++){
+    for(let j=0;j<dimensions;j++)matrix[i][j]+=x[i]*x[j];
+    matrix[i][dimensions]+=x[i]*row.sideslipTangent;
+   }
+  }
+  for(let i=0;i<dimensions;i++){
+   let pivot=i;
+   for(let j=i+1;j<dimensions;j++)if(Math.abs(matrix[j][i])>Math.abs(matrix[pivot][i]))pivot=j;
+   [matrix[i],matrix[pivot]]=[matrix[pivot],matrix[i]];
+   const divisor=matrix[i][i];
+   if(Math.abs(divisor)<1e-7)return null;
+   matrix[i]=matrix[i].map(value=>value/divisor);
+   for(let j=0;j<dimensions;j++)if(j!==i){
+    const weight=matrix[j][i];
+    matrix[j]=matrix[j].map((value,column)=>value-weight*matrix[i][column]);
+   }
+  }
+  return matrix.map(row=>row[dimensions]);
+ }
+ function angleFit(rows,axis){
+  const good=rows.filter(row=>finite(row[axis])&&Math.abs(row[axis])<=.6&&
+   Math.abs(row.curvature)>.001&&Math.abs(row.sideslipTangent)<.12&&finite(row.steer));
+  if(good.length<20||good.at(-1).t-good[0].t<1400)return null;
+  const half=Math.floor(good.length/2),fit=fitCoefficients(good,axis);
+  const bounds=values=>values&&values[0]<-.025&&values[0]>-.6&&values[1]>=.25&&values[1]<=3.5&&
+   (axis!=='front'||values[2]>.04&&values[2]<1.6);
+  if(!bounds(fit))return null;
+  // Validate on a later turn segment as well as interleaved samples. Proxy
+  // steering gain can vary with speed, so the validation applies to the
+  // angular conversion, not to a purported immutable steering ratio.
+  const validate=(training,held)=>{
+   const candidate=fitCoefficients(training,axis);
+   if(!bounds(candidate)||Math.abs(candidate[0]-fit[0])>Math.abs(fit[0])*.45)return false;
+   return held.reduce((sum,row)=>{
+    const predicted=candidate[0]*row[axis]+(axis==='front'?candidate[2]*row.steer-candidate[1]*row.curvature:candidate[1]*row.curvature);
+    return sum+(predicted-row.sideslipTangent)**2;
+   },0)/held.length<(.012)**2;
+  };
+  if(!validate(good.slice(0,half),good.slice(half))||
+   !validate(good.filter((_,i)=>i%2===0),good.filter((_,i)=>i%2===1)))return null;
+  return {slipScale:-fit[0],distance:fit[1],steerGain:fit[2]??null};
+ }
+ class SlipFeedbackObserver {
+  constructor(){this.reset();}
+  reset(){
+   this.id=null;this.training=[];this.fits={front:null,rear:null};this.reference=null;this.lastFit=null;
+   this.resetMotion();
+  }
+  resetMotion(){
+   this.motion=[];this.result=null;this.last=null;this.cornerMargins=Array(4).fill(null);
+   this.evidence={front:0,rear:0};this.sign=0;this.switches=[];
+  }
+  update(g,now,unloaded){
+   const id=JSON.stringify([g.source,g.carModel,g.vehicleIdentity,g.streamEpoch]);
+   if(id!==this.id){this.reset();this.id=id;}
+   if(this.last&&now===this.last.t)return this.result;
+   if(this.last&&(now<this.last.t||now-this.last.t>250))this.resetMotion();
+   const wheels=g.wheels.map((wheel,i)=>unloaded[i]||wheel.contact===false||wheel.grounded===false||
+    wheel.suspensionTravelRaw===0||!finite(wheel.normalizedSlip?.lateral)?null:wheel.normalizedSlip.lateral);
+   const v=g.localVelocity,speed=v?.[2],yaw=g.yawRate,steer=g.steerInput;
+   const roadSpeed=finite(g.speedKmh)?Math.abs(g.speedKmh)/3.6:null;
+   const dt=this.last?now-this.last.t:0;
+   this.cornerMargins=wheels.map((slip,i)=>{
+    if(slip===null||roadSpeed===null)return null;
+    // Data Out defines |lateral slip|=1 as the boundary of directional
+    // grip. Longitudinal and combined slip never drive the lateral bar.
+    const target=1-smooth(Math.abs(slip)*smooth(roadSpeed/3));
+    const previous=this.cornerMargins[i];
+    return previous===null?target:previous+clip(target-previous,-.012*dt,.006*dt);
+   });
+   const result={available:false,lateralRemaining:this.cornerMargins,understeer:0,oversteer:0,sway:0,
+    slipAngleFront:null,slipAngleRear:null,confidence:0,source:SLIP_FEEDBACK};
+   if(!finite(speed)||!finite(v[0])||speed<3||!finite(yaw)){
+    const margins=this.cornerMargins;
+    this.resetMotion();this.cornerMargins=margins;this.last={t:now};this.result=result;
+    return result;
+   }
+   const meanAxle=start=>wheels[start]===null||wheels[start+1]===null?null:(wheels[start]+wheels[start+1])/2;
+   const peakAxle=start=>wheels[start]===null||wheels[start+1]===null?null:Math.max(Math.abs(wheels[start]),Math.abs(wheels[start+1]));
+   const row={t:now,beta:Math.atan2(v[0],speed),sideslipTangent:v[0]/speed,speed,yaw,curvature:yaw/speed,
+    steer:finite(steer)&&Math.abs(steer)<=1?steer:null,front:meanAxle(0),rear:meanAxle(2)};
+   this.last=row;this.motion=this.motion.filter(p=>now-p.t<=420);this.motion.push(row);
+   const span=now-this.motion[0].t;
+   const acceleration=g.accGFrame==='body'?g.accG:null;
+   const motionYaw=acceleration?(speed*acceleration[0]-v[0]*acceleration[2])*9.80665/(speed**2+v[0]**2):null;
+   const pathYaw=finite(motionYaw)?motionYaw:yaw+derivative(this.motion,'beta');
+   const betaRate=pathYaw-yaw;
+   const frontUse=peakAxle(0),rearUse=peakAxle(2),curvature=pathYaw/speed;
+   const normal=frontUse!==null&&rearUse!==null&&frontUse<.55&&rearUse<.55&&Math.abs(betaRate)<.3&&g.handbrake<.1;
+   if(normal&&row.steer!==null&&Math.abs(row.curvature)>.001){
+    this.training=this.training.filter(sample=>now-sample.t<=45000).slice(-350);this.training.push(row);
+   }
+   if(this.lastFit===null||now-this.lastFit>=1000){
+    this.lastFit=now;
+    for(const axis of ['front','rear']){
+     const fit=angleFit(this.training,axis);
+     if(fit){
+      const priorFit=this.fits[axis];
+      if(priorFit){
+       for(const key of ['slipScale','distance','steerGain'])
+        if(finite(fit[key]))fit[key]=priorFit[key]+(fit[key]-priorFit[key])*.3;
+      }
+      this.fits[axis]=fit;
+     }
+    }
+    const steady=this.training.filter(p=>p.speed>=5&&Math.abs(p.steer)>=.04&&Math.abs(p.front??1)<.3&&Math.abs(p.rear??1)<.3&&p.steer*p.curvature>0);
+    if(steady.length>=12){
+     const gains=steady.map(p=>p.curvature/p.steer).sort((a,b)=>a-b),mid=gains[Math.floor(gains.length/2)];
+     if(gains[Math.ceil(gains.length*.75)]-gains[Math.floor(gains.length*.25)]<mid*.8)
+     this.reference=this.reference===null?mid:this.reference+(mid-this.reference)*.3;
+    }
+   }
+   for(const [axis,slip] of [['front',row.front],['rear',row.rear]]){
+    const fit=this.fits[axis];
+    const front=axis==='front';
+    if(!fit||!finite(slip)||front&&row.steer===null)continue;
+    const smallAngle=Math.atan(fit.slipScale*slip);
+    // At large slip use the observed motion at the axle rather than
+    // extrapolating the small-slip calibration beyond its fitted region.
+    const axleHeading=front?Math.atan(fit.steerGain*row.steer):0;
+    const motionAngle=axleHeading-Math.atan2(v[0]+(front?1:-1)*fit.distance*yaw,speed);
+    const largeSlipWeight=smooth((Math.abs(slip)-.45)/.35);
+    const estimate=smallAngle+(motionAngle-smallAngle)*largeSlipWeight;
+    result[front?'slipAngleFront':'slipAngleRear']=clip(estimate*180/Math.PI,-45,45);
+   }
+   const commanded=row.steer!==null&&Math.abs(row.steer)>.05,turn=Math.sign(row.steer??0);
+   const prior=this.motion.filter(p=>now-p.t>=80).at(-1);
+   const steerRising=prior&&turn*prior.steer>0&&Math.abs(row.steer)>=Math.abs(prior.steer)-.02;
+   const fitFront=this.fits.front,fitRear=this.fits.rear;
+   const gain=fitFront&&fitRear?fitFront.steerGain/(fitFront.distance+fitRear.distance):this.reference;
+   const expected=commanded&&gain?gain*Math.abs(row.steer):null;
+   // The rear is diverging when heading rotates into the turn while the
+   // velocity points increasingly outward. It is still valid with countersteer.
+   const outward=Math.max(0,-Math.sign(yaw)*row.beta);
+   const rear=span>=100?smooth(outward/.075)*Math.max(smooth(-Math.sign(yaw)*betaRate/.16),smooth(rearUse)):0;
+   const front=span>=100&&steerRising&&expected&&turn*curvature>.0015&&frontUse!==null&&rearUse!==null&&frontUse>rearUse?
+    smooth((frontUse-.6)/.4)*smooth((1-turn*curvature/expected)/.6):0;
+   if(frontUse===null||rearUse===null)this.evidence.front=0;
+   else this.evidence.front+=clip(front-this.evidence.front,-.008*dt,.008*dt);
+   if(rearUse===null)this.evidence.rear=0;
+   else this.evidence.rear+=clip(rear-this.evidence.rear,-.008*dt,.008*dt);
+   if(this.evidence.front>0)result.lateralRemaining=result.lateralRemaining.map((remaining,i)=>
+    i<2&&finite(remaining)?remaining*(1-this.evidence.front):remaining);
+   const side=Math.abs(row.beta)>.015&&Math.abs(betaRate)>.12&&rearUse>.4?Math.sign(betaRate):0;
+   this.switches=this.switches.filter(t=>now-t<=1600);
+   if(side&&side!==this.sign){
+    if(this.sign&&now-(this.switches.at(-1)??-Infinity)>=140)this.switches.push(now);
+    this.sign=side;
+   }
+   const sway=this.switches.length>=3&&rearUse>.4?smooth(Math.abs(row.beta)/.06)*smooth(rearUse):0;
+   const bothSliding=wheels.every(slip=>finite(slip)&&Math.abs(slip)>1);
+   const bothSeverity=bothSliding?.4+.6*smooth((Math.min(...wheels.map(Math.abs))-1)/.5):0;
+   Object.assign(result,{available:span>=100,understeer:this.evidence.front,oversteer:this.evidence.rear,sway,bothSliding,bothSeverity,
+    slipAngleSource:'calibrated-normalized-tyre-slip',confidence:fitFront&&fitRear ? .7:gain ? .55:.4});
+   this.result=result;return result;
+  }
+ }
+ const api={Observer,geometry,SlipFeedbackObserver,SLIP_FEEDBACK};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.ChassisResponse=api;
 })(typeof window!=='undefined'?window:globalThis);

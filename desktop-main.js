@@ -3,13 +3,17 @@ const {app,BrowserWindow,screen,ipcMain,globalShortcut,Tray,Menu,nativeImage,net
 const fs=require('node:fs'),path=require('node:path');
 const {spawn}=require('node:child_process');
 const {performance}=require('node:perf_hooks');
+const {setTimeout:delay}=require('node:timers/promises');
 const {createDisplayController}=require('./desktop-display');
 const {watchFiles}=require('./desktop-files');
 const {createHudLayer}=require('./desktop-hud-layer');
+const {createVr,normalizeVr,validVrPlacement}=require('./desktop-vr');
 const {profileDirectory}=require('./desktop-config.cjs');
-const root=__dirname,dataRoot=profileDirectory(),config=path.join(dataRoot,'runtime','desktop.json'),statusFile=path.join(root,'runtime','desktop-status.json');
-app.setPath('userData',path.join(dataRoot,'runtime','desktop-profile'));app.setName('SimRacingOverlay');
-if(process.platform==='win32')app.setAppUserModelId('SimRacingOverlay');
+const root=__dirname,dataRoot=profileDirectory();
+const config=path.join(dataRoot,'runtime','desktop.json'),statusFile=path.join(root,'runtime','desktop-status.json');
+const appName='SimRacingOverlay',appIcon=path.join(root,'assets','app.ico');
+app.setPath('userData',path.join(dataRoot,'runtime','desktop-profile'));app.setName(appName);
+if(process.platform==='win32')app.setAppUserModelId(appName);
 const port=(()=>{try{return JSON.parse(fs.readFileSync(path.join(dataRoot,'settings.json'),'utf8').replace(/^\uFEFF/,'')).httpPort||18764;}catch{return 18764;}})();
 const baseUrl='http://127.0.0.1:'+port+'/',managerUrl=baseUrl+'manager.html';
 const {createStore,createElectronRequest}=require('./wheel-store');
@@ -20,6 +24,9 @@ const wheelCatalog=JSON.parse(fs.readFileSync(path.join(root,'assets','wheel-cat
 const wheelStore=createStore({request:createElectronRequest(net),root:dataRoot,catalog:wheelCatalog,validate:require('./wheel-profile').validate});
 if(!app.requestSingleInstanceLock())app.quit();else{
  let updateService,componentService,updateStartup,updateTimer,moduleOperation=false;
+ let lastVrDemand;
+ let vrSaving=false;
+ const vr=createVr(root,()=>{publishVr();publish();persistStatus();});
  let win,manager,tray,trayController,timer,displays,hudLayer,loadedRevision=null,closingManager=false,closeBusy=false,managerDisplayId=null;
  let revision=Date.now(),lastScene='',lastBounds='',lastPage=null,lastPresentation=null,lastStatus='',quitting=false;
  let reloadTimer=null,reloadAttempts=0,navigation=0,hudUrl=null,configRetry=null,quitAfterManager=false,closingReference=null;
@@ -29,11 +36,23 @@ if(!app.requestSingleInstanceLock())app.quit();else{
  let seenControl=null,shutdownRequest=null,shutdownTimer=null,lastOpenRequest=null;
  let observedLayout=null,obsStage=null,obsRevision=0,obsStateText=null,obsStateRetry=null;
  const obsStateFile=path.join(root,'runtime','obs-state.json'),pendingPackIds=new Set();
+ let fh6Handoff=null,fh6HandoffId=0;
  let desktopSettings={visible:false,width:600,x:-1,y:-1,monitor:0,page:1};
+ const fh6Capture=require('./fh6-capture').create({root,save:fh6=>storeSettings({...desktopSettings,fh6Capture:fh6}),
+  publish:value=>{
+   if(manager&&!manager.isDestroyed())manager.webContents.send('fh6-capture-state',value);
+   const handoff=fh6Handoff;
+   if(handoff?.mode==='capture')queueMicrotask(()=>{
+    if(fh6Handoff!==handoff||fh6Capture.state().phase!==value.phase)return;
+    if(['waiting','capturing'].includes(value.phase))finishFh6Handoff(handoff);
+    else if(['denied','error'].includes(value.phase))finishFh6Handoff(handoff,value.error||'旁路采集未就绪。');
+   });
+  }});
+
  let reference={active:false,paused:false,mode:'ghost'},referenceSuppressed=false,hudNavigating=true;
  const shortcuts={
   layout:{field:'layoutShortcut',label:'编辑布局',defaultKey:'Control+Alt+M',action:layoutShortcutAction},
-  visibility:{field:'visibilityShortcut',label:'显示 / 隐藏桌面叠加',defaultKey:'Control+Alt+V',action:toggleOverlayVisibility},
+  visibility:{field:'visibilityShortcut',label:'显示 / 隐藏桌面 HUD',defaultKey:'Control+Alt+V',action:toggleOverlayVisibility},
   resetGPeak:{field:'resetGPeakShortcut',label:'重置本段 G 峰值',defaultKey:'Control+Alt+G',action:resetGPeak}
  };
  const shortcutBindings=Object.values(shortcuts);
@@ -194,11 +213,13 @@ if(!app.requestSingleInstanceLock())app.quit();else{
  function refreshTrayMenu(){
   if(!tray||tray.isDestroyed())return;
   trayController?.setTooltipSuffix(editShortcutTooltip());
+  const update=updateService?.snapshot();
   tray.setContextMenu(Menu.buildFromTemplate([
    {label:'打开管理窗口',click:()=>openManager('overview')},
    {label:shortcuts.layout.label+(shortcutState().ok?' ('+shortcutLabel()+')':''),click:()=>openManager('layout')},
-   {label:'盘面与设备输入',click:()=>openManager('inputs')},
-   {label:'版本与更新'+(updateService?.snapshot().available?' · 有可用更新':''),click:()=>openManager('updates')},
+   {label:'方向盘',click:()=>openManager('inputs')},
+   {label:'设备输入',click:()=>openManager('devices')},
+   {label:'版本与更新'+((update?.verified&&update.available)?' · 有可用更新':''),click:()=>openManager('updates')},
    {label:shortcuts.visibility.label+(shortcutState(shortcuts.visibility).ok?' ('+shortcutLabel(shortcuts.visibility)+')':''),click:toggleOverlayVisibility},
    {label:shortcuts.resetGPeak.label+(shortcutState(shortcuts.resetGPeak).ok?' ('+shortcutLabel(shortcuts.resetGPeak)+')':''),click:resetGPeak},
    {type:'separator'},
@@ -406,7 +427,7 @@ if(!app.requestSingleInstanceLock())app.quit();else{
   const remaining=request.expiresAt-Date.now();
   if(value.action==='open-layout'||value.action==='open-manager'){
    const ready=Number.isFinite(request.expiresAt)&&remaining>0&&remaining<=10000&&!quitting&&!closeBusy&&!closingManager&&!shutdownRequest;
-   const outcome=ready?await openManager(value.action==='open-layout'?'layout':updateService?.snapshot().installation?.phase==='completed'?'updates':'overview',request.expiresAt):{opened:false,error:'The desktop is closing or the open request has expired.'};
+   const outcome=ready?await openManager(value.action==='open-layout'?'layout':updateService?.snapshot().installation?.phase==='completed'?'updates':'overview',request.expiresAt,value.action!=='open-manager'||value.activate!==false):{opened:false,error:'The desktop is closing or the open request has expired.'};
    if(seenControl===request.id&&Date.now()<request.expiresAt){
     lastOpenRequest={id:request.id,action:value.action,state:outcome.opened?'opened':'declined',error:outcome.error||null,time:Date.now()};
     writeControlResult(request,lastOpenRequest.state,lastOpenRequest.error);persistStatus();
@@ -476,9 +497,142 @@ if(!app.requestSingleInstanceLock())app.quit();else{
    if(delay!==undefined&&!quitting)configRetry=setTimeout(()=>readSettings(attempt+1),delay);
    return;
   }
+  const vrMode=normalizeVr(desktopSettings.vr).mode;
+  vr.configure(desktopSettings.vr);
+  if(vrMode==='openxr'&&vr.state().installed)vr.registerOpenXr(true).catch(reportError);
   apply();
  }
  function settings(){return desktopSettings;}
+ function configuredFh6Relay(){
+  const value=desktopSettings.fh6Relay;
+  const port=(number,fallback)=>Number.isSafeInteger(number)&&number>0&&number<=65535?number:fallback;
+  return {enabled:value?.enabled===true,listenPort:port(value?.listenPort,20067),forwardPort:port(value?.forwardPort,20066)};
+ }
+ async function getFh6Relay(){
+  try{
+   const response=await fetch(baseUrl+'telemetry-status',{signal:AbortSignal.timeout(1200)});
+   if(response.ok){
+    const value=(await response.json()).horizonRelay,current=configuredFh6Relay();
+    if(value?.enabled===current.enabled&&value.listenPort===current.listenPort&&value.forwardPort===current.forwardPort)return {...value,handoff:fh6Handoff?{mode:fh6Handoff.mode,id:fh6Handoff.id}:null};
+   }
+  }catch{}
+  const current=configuredFh6Relay();
+  return {...current,phase:current.enabled?'starting':'disabled',handoff:fh6Handoff?{mode:fh6Handoff.mode,id:fh6Handoff.id}:null};
+ }
+ function configureFh6Relay(value){
+  const previous=configuredFh6Relay();
+  const invalid=message=>({ok:false,state:{...previous,phase:previous.enabled?'starting':'disabled'},error:message});
+  if(previous.enabled&&value?.enabled===false){
+   const next={...previous,enabled:false};
+   try{storeSettings({...desktopSettings,fh6Relay:next});}
+   catch{return invalid('无法保存地平线 6 转发设置。');}
+   return {ok:true,state:{...next,phase:'disabled'}};
+  }
+  if(typeof value?.enabled!=='boolean'||![value.listenPort,value.forwardPort].every(n=>Number.isSafeInteger(n)&&n>=1&&n<=65535))
+   return invalid('端口须为 1–65535 的整数。');
+  if(value.listenPort===value.forwardPort)return invalid('接收端口与转发端口不能相同。');
+  if(value.listenPort>=5200&&value.listenPort<=5300)return invalid('接收端口不能使用游戏的发送端口范围 5200–5300。');
+  let fallback=null;
+  try{fallback=Number(JSON.parse(fs.readFileSync(path.join(dataRoot,'settings.json'),'utf8').replace(/^\uFEFF/,'')).horizonForwardPort)||null;}catch{}
+  if([value.listenPort,value.forwardPort].some(n=>n===20778||n===fallback))return invalid('请选择一个未被 SRO 其它遥测入口使用的端口。');
+  const next={enabled:value.enabled,listenPort:value.listenPort,forwardPort:value.forwardPort};
+  try{storeSettings({...desktopSettings,fh6Relay:next});}
+  catch{return invalid('无法保存地平线 6 转发设置。');}
+  return {ok:true,state:{...next,phase:next.enabled?'starting':'disabled'}};
+ }
+ function fh6ModeConfig(mode){
+  const {enabled,port}=fh6Capture.state();
+  return mode==='relay'?configuredFh6Relay():{enabled,port};
+ }
+ function configureFh6Mode(mode,value){
+  return mode==='relay'?configureFh6Relay(value):fh6Capture.configure(value);
+ }
+ function publishFh6Handoff({mode,id},error){
+  const result={mode,id,error,relay:configuredFh6Relay(),capture:fh6Capture.state()};
+  if(manager&&!manager.isDestroyed())manager.webContents.send('fh6-handoff',result);
+ }
+ function recoverFh6Handoff(){
+  const {fh6PendingMode:pending,...settings}=desktopSettings;
+  if(!pending)return;
+  const {mode,previous}=pending;
+  const target=mode==='relay'?'fh6Relay':mode==='capture'?'fh6Capture':null;
+  const other=mode==='relay'?'fh6Capture':'fh6Relay';
+  // A pending marker after the previous route was disabled means the handoff already completed.
+  if(target&&settings[other]?.enabled===true&&previous)settings[target]=previous;
+  storeSettings(settings);
+ }
+ function finishFh6Handoff(handoff,error='',quiet=false){
+  if(fh6Handoff!==handoff)return;
+  fh6Handoff=null;
+  handoff.controller.abort();
+  clearTimeout(handoff.timeout);
+  const {mode,other,previous}=handoff;
+  if(!error){
+   const result=configureFh6Mode(other,{...fh6ModeConfig(other),enabled:false});
+   if(!result.ok)error=result.error||'未能关闭原采集方式。';
+  }
+  if(error){
+   // Stop a newly started route and restore its previous saved ports, not the working route.
+   const result=configureFh6Mode(mode,previous);
+   if(!result.ok){
+    publishFh6Handoff(handoff,error+' '+(result.error||'未能恢复设置。'));
+    return false; // Keep the marker so startup can retry the rollback.
+   }
+  }
+  try{recoverFh6Handoff();}
+  catch(failure){reportError(failure);publishFh6Handoff(handoff,error||'未能清除切换记录。');return false;}
+  publishFh6Handoff(handoff,quiet?'':error);
+  return true;
+ }
+ async function watchFh6Relay(handoff,request){
+  let lastError='';
+  try{
+   const response=await fetch(baseUrl+'events',{signal:handoff.controller.signal});
+   if(!response.ok||!response.body)throw Error('无法读取直收状态。');
+   let buffer='';
+   for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
+    buffer+=chunk;
+    let newline;
+    while((newline=buffer.indexOf('\n'))!==-1){
+     const line=buffer.slice(0,newline).trim();
+     buffer=buffer.slice(newline+1);
+     if(!line.startsWith('data:'))continue;
+     const relay=JSON.parse(line.slice(5)).horizonRelay;
+     if(relay?.enabled!==true||relay.listenPort!==request.listenPort||relay.forwardPort!==request.forwardPort)continue;
+     if(['listening','relaying'].includes(relay.phase)){
+      finishFh6Handoff(handoff);
+      return;
+     }
+     if(relay.phase==='error')lastError=relay.error||'直收与转发未就绪。';
+    }
+    if(buffer.length>1024*1024)throw Error('直收状态无法读取。');
+   }
+   throw Error('直收状态连接中断。');
+  }catch(error){
+   if(fh6Handoff===handoff)finishFh6Handoff(handoff,lastError||error.message);
+  }
+ }
+ function requestFh6Mode(mode,value){
+  if(fh6Handoff&&!finishFh6Handoff(fh6Handoff,'切换已取消。',true))return {ok:false,error:'未能取消上一次切换。'};
+  const other=mode==='relay'?'capture':'relay';
+  if(value?.enabled!==true||value.replaceOther!==true||!fh6ModeConfig(other).enabled)return configureFh6Mode(mode,value);
+  const previous=fh6ModeConfig(mode);
+  try{storeSettings({...desktopSettings,fh6PendingMode:{mode,previous}});}
+  catch{return {ok:false,error:'未能保存采集切换。'};}
+  const handoff={mode,other,previous,id:++fh6HandoffId,controller:new AbortController(),timeout:null};
+  fh6Handoff=handoff;
+  const reply=configureFh6Mode(mode,value);
+  if(!reply.ok){finishFh6Handoff(handoff,reply.error||'未能应用采集方式。');return reply;}
+  if(mode==='relay'){
+   // The host keeps waiting even when the management window is closed.
+   const timeout=setTimeout(()=>handoff.controller.abort(Error('未能确认直收端口已就绪。')),5000);
+   handoff.timeout=timeout;
+   void watchFh6Relay(handoff,reply.state);
+  }else{
+   handoff.timeout=setTimeout(()=>finishFh6Handoff(handoff,'未能确认管理员旁路采集已就绪。'),30000);
+  }
+  return {...reply,handoff:{mode,id:handoff.id}};
+ }
  function storeSettings(next){
   fs.writeFileSync(config+'.tmp',JSON.stringify(next,null,2));
   fs.renameSync(config+'.tmp',config);
@@ -493,8 +647,17 @@ if(!app.requestSingleInstanceLock())app.quit();else{
  function desktopScene(s,d){const width=Math.max(1,Math.min(1600,Math.round(s.width||600),d.bounds.width,Math.floor(d.bounds.height/.85))),area=d.bounds,p=displays?.get(d);return {...(s.placement?.mode==='relative'?require('./layout.js').screenStage(area.width,area.height,s.placement):{width:area.width,height:area.height,originX:Number.isFinite(s.x)&&s.x!==-1?s.x:area.width-width-24,originY:Number.isFinite(s.y)&&s.y!==-1?s.y:area.height-Math.round(width*.85)-24,scale:width/1000}),pixelWidth:p?.width||Math.round(area.width*d.scaleFactor),pixelHeight:p?.height||Math.round(area.height*d.scaleFactor),monitorPixelWidth:p?.width||Math.round(area.width*d.scaleFactor),monitorPixelHeight:p?.height||Math.round(area.height*d.scaleFactor)};}
  function saveScene(scene){const target=path.join(dataRoot,'assets','layout.json');try{const old=JSON.parse(fs.readFileSync(target,'utf8'));if(JSON.stringify(old.stage)===JSON.stringify(scene))return;const value=require('./layout.js').clean({...old,stage:scene});fs.writeFileSync(target+'.tmp',JSON.stringify(value,null,2));fs.renameSync(target+'.tmp',target);}catch(e){fs.writeFileSync(path.join(root,'runtime','layout-error.txt'),String(e.message));}}
  function syncDisplays(refresh=false){if(!quitting&&win&&!win.isDestroyed())displays.request(selectedDisplay(),refresh);}
- function status(){const s=settings(),d=selectedDisplay(),{shortcuts,recording}=shortcutsState();return {control:{pid:process.pid,session:controlSession,ready:!hudNavigating,managerOpen:!!manager&&!manager.isDestroyed()},lastOpenRequest,visible:!!s.visible,page:Math.max(1,Math.min(2,s.page||1)),reference:{...reference},referenceSuppressed,layoutShortcut:shortcutState().accelerator,layoutShortcutState:legacyShortcutState(),shortcuts,recording,sceneInteractive:sceneInteractive(),sceneInputCaptured,directEditor:{...directEditor},managerBounds:managerBounds(),monitor:s.monitor||0,selectedDisplayId:d.id,displays:screen.getAllDisplays().map((d,i)=>({index:i+1,id:d.id,label:d.label||'显示器 '+(i+1),bounds:d.bounds,scaleFactor:d.scaleFactor})),maximized:!!manager&&!manager.isDestroyed()&&manager.isMaximized(),baseUrl};}
+ function status(){const s=settings(),d=selectedDisplay(),{shortcuts,recording}=shortcutsState();return {vr:vr.state(),control:{pid:process.pid,session:controlSession,ready:!hudNavigating,managerOpen:!!manager&&!manager.isDestroyed()},lastOpenRequest,visible:!!s.visible,page:Math.max(1,Math.min(2,s.page||1)),reference:{...reference},referenceSuppressed,layoutShortcut:shortcutState().accelerator,layoutShortcutState:legacyShortcutState(),shortcuts,recording,sceneInteractive:sceneInteractive(),sceneInputCaptured,directEditor:{...directEditor},managerBounds:managerBounds(),monitor:s.monitor||0,selectedDisplayId:d.id,displays:screen.getAllDisplays().map((d,i)=>({index:i+1,id:d.id,label:d.label||'显示器 '+(i+1),bounds:d.bounds,scaleFactor:d.scaleFactor})),maximized:!!manager&&!manager.isDestroyed()&&manager.isMaximized(),baseUrl};}
+ function publishVr(){
+  if(hudNavigating||!win||win.isDestroyed())return;
+  const epoch=directEditor.active||reference.active?null:vr.demand();
+  if(epoch===lastVrDemand)return;
+  if(epoch===null)vr.pause();
+  lastVrDemand=epoch;
+  win.webContents.send('vr-capture',epoch);
+ }
  function publish(){
+  publishVr();
   if(manager&&!manager.isDestroyed()){
    const value=status(),text=JSON.stringify(value);if(text!==lastManagerState){lastManagerState=text;manager.webContents.send('manager-state',value);}
   }
@@ -510,13 +673,13 @@ if(!app.requestSingleInstanceLock())app.quit();else{
   // The manager consumes this renderer's canvas. A hidden native window can
   // stop its animation frames even with backgroundThrottling:false, so keep
   // the same window shown transparently while a visible manager needs frames.
-  const preview=!!manager&&!manager.isDestroyed()&&manager.isVisible()&&!manager.isMinimized()&&!closingManager;
+  const preview=vr.demand()!==null||!!manager&&!manager.isDestroyed()&&manager.isVisible()&&!manager.isMinimized()&&!closingManager;
   return {visible,windowShown:visible||preview,opacity:visible?1:0,previewOnly:!visible&&preview};
  }
  function persistStatus(){
   if(quitting||!win||win.isDestroyed())return;
   const d=selectedDisplay(),scene=desktopScene(settings(),d),snapshot=status(),presentation=hudPresentation();
-  const value=JSON.stringify({control:snapshot.control,lastOpenRequest:snapshot.lastOpenRequest,pid:process.pid,visible:presentation.visible&&win.isVisible(),configuredVisible:snapshot.visible,presentation:{...presentation,windowShown:win.isVisible(),opacity:win.getOpacity()},bounds:win.getBounds(),alwaysOnTop:win.isAlwaysOnTop(),transparent:true,clickThrough:!sceneInputCaptured,sceneInteractive:sceneInteractive(),referenceInteracting,directEditor:{...directEditor},sceneDragging,layoutShortcut:snapshot.layoutShortcutState,shortcuts:snapshot.shortcuts,shortcutRecording,scene,reference:{...reference},referenceSuppressed,tray:trayController?.getStatus()||null,displays:snapshot.displays});
+  const value=JSON.stringify({vr:snapshot.vr,control:snapshot.control,lastOpenRequest:snapshot.lastOpenRequest,pid:process.pid,visible:presentation.visible&&win.isVisible(),configuredVisible:snapshot.visible,presentation:{...presentation,windowShown:win.isVisible(),opacity:win.getOpacity()},bounds:win.getBounds(),alwaysOnTop:win.isAlwaysOnTop(),transparent:true,clickThrough:!sceneInputCaptured,sceneInteractive:sceneInteractive(),referenceInteracting,directEditor:{...directEditor},sceneDragging,layoutShortcut:snapshot.layoutShortcutState,shortcuts:snapshot.shortcuts,shortcutRecording,scene,reference:{...reference},referenceSuppressed,tray:trayController?.getStatus()||null,displays:snapshot.displays});
   if(value===lastStatus){pendingStatusText=null;return;}
   pendingStatusText=value;
   const flush=()=>{persistTimer=null;const text=pendingStatusText;pendingStatusText=null;if(text===null||text===lastStatus||quitting)return;try{fs.writeFileSync(statusFile,text);lastStatus=text;lastPersistAt=performance.now();}catch(error){reportError(error);}};
@@ -532,7 +695,7 @@ if(!app.requestSingleInstanceLock())app.quit();else{
  }
  function navigateHud(url){
   const epoch=++navigation;hudUrl=url;clearTimeout(reloadTimer);recordSceneInput('navigation-start',{epoch});
-  hudNavigating=true;updateSceneInput();trayController?.invalidate();
+  hudNavigating=true;lastVrDemand=undefined;vr.pause();updateSceneInput();trayController?.invalidate();
   win.loadURL(url).then(()=>{
    if(quitting||epoch!==navigation||win.isDestroyed())return;
    clearTimeout(reloadTimer);reloadAttempts=0;hudNavigating=false;lastHostState='';lastReferenceState='';recordSceneInput('navigation-ready',{epoch});
@@ -599,7 +762,11 @@ if(!app.requestSingleInstanceLock())app.quit();else{
   reloadTimer=setTimeout(()=>{
    reloadTimer=null;
    if(quitting||epoch!==navigation||!win||win.isDestroyed())return;
-   if(manager&&!manager.isDestroyed()){loadedRevision=null;return;}
+   if(manager&&!manager.isDestroyed()){
+    // The manager may hold an unsaved draft in the former HUD document.
+    // Keep the failed navigation pending while the editor is open.
+    scheduleRecovery();return;
+   }
    navigateHud(hudUrl);
   },delays[attempt]);
  }
@@ -660,7 +827,7 @@ if(!app.requestSingleInstanceLock())app.quit();else{
    contents.once('did-finish-load',loaded);contents.once('destroyed',closed);contents.once('render-process-gone',gone);
   });
  }
- async function openManager(page='layout',expiresAt=null){
+ async function openManager(page='layout',expiresAt=null,activate=true){
   const deadline=expiresAt===null?Date.now()+5000:expiresAt;
   const beforeExpiry='Date.now()<'+deadline,argument=JSON.stringify(page);
   try{
@@ -668,7 +835,11 @@ if(!app.requestSingleInstanceLock())app.quit();else{
    let target=manager&&!manager.isDestroyed()?manager:null;
    if(!target){
     if(!win||win.isDestroyed())throw Error('The desktop window is unavailable.');
-    await waitPageLoaded(win.webContents,deadline,'The desktop');
+    // A provisional load can abort and retry after the previous document has
+   // signaled onload. Only the current HUD navigation may open its manager.
+   while(hudNavigating&&Date.now()<deadline&&!quitting&&!win.isDestroyed())await delay(50);
+   if(hudNavigating||Date.now()>=deadline||quitting||win.isDestroyed())throw Error('The desktop did not become ready before the open request expired.');
+   if(manager&&!manager.isDestroyed())return openManager(page,deadline,activate);
     // window.open crosses renderer/main IPC. Observe its native creation before
     // asking the new renderer to navigate; issuing the open is not completion.
     let created,timeout;
@@ -680,7 +851,7 @@ if(!app.requestSingleInstanceLock())app.quit();else{
     // Handle rejection even if executeJavaScript fails before creation is awaited.
     creation.catch(()=>{});
     try{
-     const invoked=await win.webContents.executeJavaScript(beforeExpiry+' && !!window.OverlayUIHost && (window.OverlayUIHost.open('+argument+'),true)',true);
+     const invoked=await win.webContents.executeJavaScript(beforeExpiry+' && !!window.OverlayUIHost && (window.OverlayUIHost.open('+argument+','+activate+'),true)',true);
      if(invoked!==true)throw Error('The desktop page is not ready to open the management window.');
      target=manager&&!manager.isDestroyed()?manager:await creation;
     }finally{clearTimeout(timeout);win.webContents.removeListener('did-create-window',created);}
@@ -688,33 +859,50 @@ if(!app.requestSingleInstanceLock())app.quit();else{
    await waitPageLoaded(target.webContents,deadline,'The management page',managerUrl);
    if(Date.now()>=deadline)throw Error('The open request expired before the management page became ready.');
    if(target!==manager||target.isDestroyed())throw Error('The management window changed while opening.');
-   if(target.isMinimized())target.restore();
+   if(activate&&target.isMinimized())target.restore();
    const outcome=await target.webContents.executeJavaScript('('+beforeExpiry+') ? (typeof window.OverlayManager?.navigate === "function" ? window.OverlayManager.navigate('+argument+').then(opened=>({ready:true,opened:opened===true})) : {ready:false}) : {expired:true}');
    if(outcome?.expired||Date.now()>=deadline)throw Error('The open request expired before navigation completed.');
    if(!outcome?.ready)throw Error('The management page did not initialize its navigation endpoint.');
    if(outcome.opened!==true)return {opened:false,error:'The management page kept the current edit because saving or leaving it was declined. Complete the edit and retry.'};
    if(target!==manager||target.isDestroyed())throw Error('The management window closed during navigation.');
-   if(page!=='layout'||!directEditor.active){target.show();target.focus();}
+   if(page!=='layout'||!directEditor.active){
+    if(activate){target.show();target.focus();}
+    else if(!target.isVisible())target.showInactive();
+   }
    return {opened:true};
   }catch(error){reportError(error);return {opened:false,error:String(error.message||error)};}
  }
  app.whenReady().then(()=>{
   readSettings();
+  try{recoverFh6Handoff();}catch(error){reportError(error);}
+  fh6Capture.restore(desktopSettings.fh6Capture);
   displays=createDisplayController({screen,root,onChange:result=>{try{fs.writeFileSync(path.join(root,'runtime','display-sync.json'),JSON.stringify(result,null,2));}catch(error){reportError(error);}apply();},onError:reportError});
-  win=new BrowserWindow({width:600,height:510,show:false,opacity:0,frame:false,transparent:true,backgroundColor:'#00000000',hasShadow:false,skipTaskbar:true,focusable:false,resizable:false,thickFrame:false,webPreferences:{preload:path.join(root,'desktop-preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});hudLayer=createHudLayer(win,root,reportError);win.setMenu(null);win.setIgnoreMouseEvents(true,{forward:false});win.setFocusable(false);
-  win.webContents.setWindowOpenHandler(({url})=>url.split('?')[0]===managerUrl?{action:'allow',overrideBrowserWindowOptions:{icon:path.join(root,'assets','app.ico'),width:1440,height:960,minWidth:960,minHeight:640,frame:false,transparent:false,backgroundColor:'#101112',show:true,focusable:true,alwaysOnTop:false,skipTaskbar:false,resizable:true,minimizable:true,maximizable:true,fullscreenable:false,webPreferences:{preload:path.join(root,'desktop-preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}}}:{action:'deny'});
-  win.webContents.on('did-create-window',child=>{if(manager&&!manager.isDestroyed()){child.close();manager.show();return;}managerDisplayId=selectedDisplay().id;manager=child;lastManagerState='';child.setMenu(null);child.setParentWindow(null);child.setFocusable(true);child.setSkipTaskbar(false);commitHudShape();child.webContents.setWindowOpenHandler(()=>({action:'deny'}));child.webContents.on('will-navigate',(e,url)=>{if(url.split('?')[0]!==managerUrl)e.preventDefault();});child.on('close',e=>{if(closingManager)return;e.preventDefault();closeManager();});child.webContents.on('will-prevent-unload',()=>{finishShutdownRequest('cancelled','The edit stayed open because saving or closing was declined.');quitAfterManager=false;closingManager=false;if(closingReference)reference=closingReference;apply();child.webContents.send('manager-suspended',false);});child.on('focus',()=>{if(restoreManagerMaximized){restoreManagerMaximized=false;child.maximize();}});child.on('blur',()=>setShortcutRecording(false));child.on('closed',()=>{setShortcutRecording(false);referenceSuppressed=false;restoreManagerMaximized=false;endReferenceInteraction();directSaved=null;directEditor={active:false,compact:false,fullScreen:false,toolbarRect:null};sceneDragging=false;referenceGestureActive=false;manager=null;managerDisplayId=null;reference={active:false,paused:false,mode:'ghost'};if(quitAfterManager){app.quit();return;}apply();if(win&&!win.isDestroyed())win.webContents.executeJavaScript('window.OverlayUIHost?.managerClosed()').catch(reportError);});
+  // Windows must exclude the HUD when Explorer rebuilds its taskbar from window styles.
+  win=new BrowserWindow({type:'toolbar',width:600,height:510,show:false,opacity:0,frame:false,transparent:true,backgroundColor:'#00000000',hasShadow:false,skipTaskbar:true,focusable:false,resizable:false,thickFrame:false,webPreferences:{preload:path.join(root,'desktop-preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});hudLayer=createHudLayer(win,root,reportError);win.setMenu(null);win.setIgnoreMouseEvents(true,{forward:false});win.setFocusable(false);
+  win.webContents.setWindowOpenHandler(({url})=>url.split('?')[0]===managerUrl?{action:'allow',overrideBrowserWindowOptions:{icon:appIcon,width:1440,height:960,minWidth:960,minHeight:640,frame:false,transparent:false,backgroundColor:'#101112',show:new URL(url).searchParams.get('inactive')!=='1',focusable:true,alwaysOnTop:false,skipTaskbar:false,resizable:true,minimizable:true,maximizable:true,fullscreenable:false,webPreferences:{preload:path.join(root,'desktop-preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}}}:{action:'deny'});
+  win.webContents.on('did-create-window',(child,{url})=>{if(manager&&!manager.isDestroyed()){child.close();if(new URL(url).searchParams.get('inactive')!=='1')manager.show();return;}
+    if(process.platform==='win32')child.setAppDetails({
+      appId:appName,
+      appIconPath:appIcon,
+      relaunchCommand:`"${path.join(root,'runtime','SimRacingLauncher.exe')}" --root "${root}"`,
+      relaunchDisplayName:appName
+    });
+    managerDisplayId=selectedDisplay().id;manager=child;lastManagerState='';child.setMenu(null);child.setParentWindow(null);child.setFocusable(true);child.setSkipTaskbar(false);commitHudShape();child.webContents.setWindowOpenHandler(()=>({action:'deny'}));child.webContents.on('will-navigate',(e,url)=>{if(url.split('?')[0]!==managerUrl)e.preventDefault();});child.on('close',e=>{if(closingManager)return;e.preventDefault();closeManager();});child.webContents.on('will-prevent-unload',()=>{finishShutdownRequest('cancelled','The edit stayed open because saving or closing was declined.');quitAfterManager=false;closingManager=false;if(closingReference)reference=closingReference;apply();child.webContents.send('manager-suspended',false);});child.on('focus',()=>{if(restoreManagerMaximized){restoreManagerMaximized=false;child.maximize();}});child.on('blur',()=>setShortcutRecording(false));child.on('closed',()=>{setShortcutRecording(false);referenceSuppressed=false;restoreManagerMaximized=false;endReferenceInteraction();directSaved=null;directEditor={active:false,compact:false,fullScreen:false,toolbarRect:null};sceneDragging=false;referenceGestureActive=false;manager=null;managerDisplayId=null;reference={active:false,paused:false,mode:'ghost'};if(quitAfterManager){app.quit();return;}apply();if(win&&!win.isDestroyed())win.webContents.executeJavaScript('window.OverlayUIHost?.managerClosed()').catch(reportError);});
    child.on('minimize',()=>{if(minimizingManager!==child)void minimizeManager(child);});child.on('restore',()=>{reference.paused=false;apply();child.webContents.send('manager-suspended',false);});for(const event of ['maximize','unmaximize'])child.on(event,publish);child.webContents.on('did-start-navigation',details=>{if(details.isMainFrame&&!details.isSameDocument)setShortcutRecording(false);});child.webContents.on('render-process-gone',()=>setShortcutRecording(false));child.webContents.on('did-finish-load',()=>{lastManagerState='';apply();});for(const event of ['move','resize'])child.on(event,()=>{if(!directChanging){updateSceneInput();commitHudShape();publish();persistStatus();}});for(const event of ['show','hide'])child.on(event,()=>{if(!directChanging)apply();});apply();
   });
   win.on('show',()=>{if(!hudNavigating&&!quitting)win.webContents.send('ui-draw-demand',true);});
   win.on('close',event=>{if(!allowHudClose&&!quitting){event.preventDefault();requestOverlayQuit();}});
   win.on('blur',()=>{if(referenceInteracting){endReferenceInteraction();recordSceneInput('blur');win.webContents.send('scene-input-cancelled',{reason:'现场编辑已失去焦点'});publish();persistStatus();}});
   win.webContents.on('before-mouse-event',(_event,mouse)=>{if(!directEditor.active)return;const type=['mouseMove','mouseDown','mouseUp','mouseWheel','mouseEnter','mouseLeave'].includes(mouse.type)?mouse.type:'mouseOther';recordSceneInput(type,{x:mouse.x,y:mouse.y,button:mouse.button,captured:sceneInputCaptured,focused:win.isFocused()});});
-  win.webContents.on('did-start-navigation',details=>{if(details.isMainFrame&&!details.isSameDocument){hudNavigating=true;updateSceneInput();trayController?.invalidate();}});
-  win.webContents.on('render-process-gone',(_event,details)=>{recordSceneInput('renderer-gone',{reason:details.reason,exitCode:details.exitCode});hudNavigating=true;updateSceneInput();trayController?.invalidate();scheduleRecovery();});
+  win.webContents.on('did-start-navigation',details=>{if(details.isMainFrame&&!details.isSameDocument){hudNavigating=true;lastVrDemand=undefined;vr.pause();updateSceneInput();trayController?.invalidate();}});
+  win.webContents.on('render-process-gone',(_event,details)=>{recordSceneInput('renderer-gone',{reason:details.reason,exitCode:details.exitCode});hudNavigating=true;lastVrDemand=undefined;vr.pause();updateSceneInput();trayController?.invalidate();scheduleRecovery();});
   win.webContents.on('will-navigate',(event,url)=>{if(!url.startsWith(baseUrl))event.preventDefault();});
   ipcMain.on('tray-input-state',(e,value)=>{if(!hudNavigating&&trustedHost(e)&&e.senderFrame===win.webContents.mainFrame)trayController?.acceptState(value);});
   const updateResult=async(e,run,mutation=false)=>{if(!trustedManager(e))return {ok:false,error:'非当前管理页面'};if(mutation&&moduleOperation)return {ok:false,error:'另一项模块更改正在应用'};if(mutation)moduleOperation=true;try{return await run();}catch(error){return {ok:false,error:error.message,state:updateService.snapshot()};}finally{if(mutation)moduleOperation=false;}};
+  ipcMain.handle('fh6-relay-state',e=>trustedManager(e)?getFh6Relay():null);
+  ipcMain.handle('fh6-relay-configure',(e,input)=>trustedManager(e)?requestFh6Mode('relay',input):{ok:false,error:'非当前管理页面'});
+  ipcMain.handle('fh6-capture-state',e=>trustedManager(e)?fh6Capture.state():null);
+  ipcMain.handle('fh6-capture-configure',(e,input)=>trustedManager(e)?requestFh6Mode('capture',input):{ok:false,error:'非当前管理页面'});
   ipcMain.handle('components-catalog',e=>trustedManager(e)?componentService.catalog():{error:'非当前管理页面',components:[]});
   ipcMain.handle('components-apply',(e,request)=>updateResult(e,()=>componentService.apply(request),true));
   ipcMain.handle('updates-state',e=>updateResult(e,()=>({ok:true,state:updateService.snapshot()})));
@@ -745,6 +933,35 @@ if(!app.requestSingleInstanceLock())app.quit();else{
    if(!value){endReferenceInteraction();publish();persistStatus();return {ok:true};}
    if(!sceneInteractive()||!sceneInputCaptured)return {ok:false,error:'现场编辑当前不可用'};
    referenceInteracting=true;setSceneFocusable(true);if(!win.isFocused())win.focus();recordSceneInput('interaction',{active:true,focused:win.isFocused()});publish();persistStatus();return {ok:true};
+  });
+  ipcMain.handle('vr-frame',(e,epoch,pixels)=>!hudNavigating&&trustedHost(e)&&e.senderFrame===win.webContents.mainFrame&&
+   !directEditor.active&&!reference.active&&(pixels===null||pixels instanceof ArrayBuffer)?vr.frame(epoch,pixels):false);
+  ipcMain.handle('vr-configure',async(e,input)=>{
+   if(!trustedManager(e)||!['off','openxr','steamvr'].includes(input?.mode))return {ok:false,error:'请选择 VR 显示模式。'};
+   if(vrSaving)return {ok:false,error:'VR 设置正在保存。'};
+   if(input.mode!=='off'&&!validVrPlacement(input))return {ok:false,error:'请输入有效的 VR 位置、宽度和朝向。'};
+   vrSaving=true;
+   try {
+    const previous=normalizeVr(settings().vr);
+    const next=normalizeVr(input);
+    if(next.mode!=='off'&&!vr.state().installed)return {ok:false,error:'缺少 VR 运行组件。'};
+    if(previous.mode!==next.mode)await vr.registerOpenXr(next.mode==='openxr');
+    try {
+     if(!trustedManager(e))throw Error('管理窗口已变化。');
+     storeSettings({...desktopSettings,vr:next});
+     vr.configure(next);
+     apply();
+    }catch(error){
+     if(previous.mode!==next.mode)await vr.registerOpenXr(previous.mode==='openxr');
+     throw error;
+    }
+    return {ok:true,vr:vr.state(),restart:previous.mode!==next.mode&&next.mode==='openxr'};
+   }catch(error){reportError(error);return {ok:false,error:'未能保存 VR 设置，请检查安装目录及 Windows 权限。'};}
+   finally{vrSaving=false;}
+  });
+  ipcMain.handle('vr-reanchor',e=>{
+   if(!trustedManager(e)||vrSaving||!vr.reanchor())return {ok:false,error:'当前无法重新固定 HUD。'};
+   return {ok:true,vr:vr.state()};
   });
   ipcMain.handle('manager-state',e=>trustedManager(e)?{ok:true,...status()}:{ok:false,error:'非当前管理页面'});
   ipcMain.handle('window-action',async(e,action)=>{if(!trustedManager(e))return {ok:false,error:'非当前管理页面'};if(action==='minimize'){const ok=await minimizeManager();return {ok,...status()};}else if(action==='maximize')manager.isMaximized()?manager.unmaximize():manager.maximize();else if(action==='close'){closeManager();return {ok:true};}else return {ok:false,error:'未知窗口操作'};return {ok:true,...status()};});
@@ -831,5 +1048,5 @@ if(!app.requestSingleInstanceLock())app.quit();else{
   }
   allowHudClose=true;
  });
- app.on('will-quit',()=>{finishShutdownRequest('exiting');quitting=true;clearTimeout(updateStartup);clearInterval(updateTimer);updateService?.dispose();componentService?.dispose();clearInterval(timer);clearTimeout(reloadTimer);clearTimeout(configRetry);clearTimeout(obsStateRetry);clearTimeout(persistTimer);for(const stop of unwatch)stop();displays?.dispose();trayController?.dispose();globalShortcut.unregisterAll();});app.on('window-all-closed',()=>{clearInterval(timer);app.quit();});
+ app.on('will-quit',()=>{finishShutdownRequest('exiting');quitting=true;if(fh6Handoff)finishFh6Handoff(fh6Handoff,'切换已取消。');fh6Capture.dispose();clearTimeout(updateStartup);clearInterval(updateTimer);updateService?.dispose();componentService?.dispose();vr.dispose();clearInterval(timer);clearTimeout(reloadTimer);clearTimeout(configRetry);clearTimeout(obsStateRetry);clearTimeout(persistTimer);for(const stop of unwatch)stop();displays?.dispose();trayController?.dispose();globalShortcut.unregisterAll();});app.on('window-all-closed',()=>{clearInterval(timer);app.quit();});
 }

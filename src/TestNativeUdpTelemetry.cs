@@ -8,19 +8,67 @@ class TestNativeUdpTelemetry {
  static byte[] Packet(int id,int size,uint frame,ulong session){var b=new byte[size];Array.Copy(BitConverter.GetBytes((ushort)2025),b,2);b[5]=1;b[6]=(byte)id;Array.Copy(BitConverter.GetBytes(session),0,b,7,8);F(b,15,frame/60f);Array.Copy(BitConverter.GetBytes(frame),0,b,19,4);Array.Copy(BitConverter.GetBytes(frame),0,b,23,4);return b;}
  static byte[] Motion(uint frame,ulong session){var b=Packet(13,273,frame,session);for(int i=0;i<4;i++){F(b,77+i*4,20+i);F(b,93+i*4,(i+1)*.1f);F(b,109+i*4,(i+1)*.01f);F(b,125+i*4,100*(i+1));F(b,141+i*4,200*(i+1));F(b,201+i*4,3000+i*100);}F(b,161,2);F(b,169,20);F(b,197,.1f);return b;}
  static Dictionary<string,object> Map(object o){return new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(new JavaScriptSerializer().Serialize(o));}
+ static void I(byte[] bytes,int offset,int value){Array.Copy(BitConverter.GetBytes(value),0,bytes,offset,4);}
+ static byte[] Horizon(uint tick,int car=3434,int active=1){
+  var bytes=new byte[324];I(bytes,0,active);I(bytes,4,unchecked((int)tick));I(bytes,212,car);
+  F(bytes,8,7999.995f);F(bytes,16,6500);F(bytes,20,9.80665f);F(bytes,32,1);F(bytes,40,20);F(bytes,48,.2f);
+  F(bytes,256,20);bytes[315]=200;bytes[316]=100;bytes[317]=12;bytes[318]=20;bytes[319]=11;bytes[320]=unchecked((byte)-127);
+  for(int i=0;i<4;i++){
+   F(bytes,68+4*i,.1f*i);F(bytes,84+4*i,-.5f*i);F(bytes,100+4*i,40+i);
+   F(bytes,164+4*i,.2f*i);F(bytes,180+4*i,.7f*i);F(bytes,196+4*i,.01f*i);F(bytes,268+4*i,176+i);
+  }
+  return bytes;
+ }
  static void CheckHorizon(){
-  var stream=new HorizonPacketStream();
-  var bytes=new byte[324];
-  bytes[0]=1;bytes[4]=1;bytes[212]=12;bytes[319]=1;bytes[320]=unchecked((byte)-127);
-  F(bytes,8,8000);F(bytes,16,3000);F(bytes,256,20);
-  Check(stream.Ingest(bytes,100,200), "FH6 active Data Out packet accepted");
-  var sample=Map(stream.Current(101));
-  Check((string)sample["source"]=="UDP-Horizon-Data-Out"&&Convert.ToDouble(sample["speedKmh"])==72
-   &&Convert.ToDouble(sample["steerInput"])==-1&&Convert.ToInt32(sample["gear"])==1,
-   "FH6 speed, gear and signed steering normalized");
-  Check(!stream.Ingest(bytes,110,210),"FH6 duplicate does not refresh sample");
-  bytes[0]=0;bytes[4]=2;
-  Check(!stream.Ingest(bytes,120,220)&&stream.Current(121)==null,"FH6 stop invalidates sample");
+  var host=new HorizonPacketStream();var frame=Horizon(uint.MaxValue-5);
+  Check(host.Ingest(frame,1000,1001000),"Horizon accepts official 324-byte layout");
+  var g=Map(host.Current(1001));var wheels=(System.Collections.IList)g["wheels"];
+  Check((string)g["source"]==HorizonPacketStream.Source&&Convert.ToDouble(g["speedKmh"])==72&&
+   Convert.ToInt32(g["gear"])==0&&Convert.ToDouble(g["steerInput"])==-1&&Math.Abs(Convert.ToDouble(g["clutch"])-12.0/255.0)<1e-9,
+   "Horizon native uses true normalized pedals speed neutral and signed steering");
+  var rr=(Dictionary<string,object>)wheels[3];var slip=(Dictionary<string,object>)rr["normalizedSlip"];
+  Check(Convert.ToDouble(slip["longitudinal"])==-1.5&&Math.Abs(Convert.ToDouble(slip["lateral"])-.6)<1e-6&&
+   rr["ratio"]==null&&rr["angle"]==null&&rr["load"]==null&&Convert.ToDouble(rr["omega"])==43&&
+   Math.Abs(Convert.ToDouble(rr["temperatureC"])-81.66666667)<1e-6,"Horizon retains physical and feedback definitions, SI conversion and named corner order");
+  Check(!host.Ingest(frame,1002,1001002),"duplicates do not refresh Horizon UDP");
+  Check(!host.Ingest(Horizon(uint.MaxValue-6,3434,0),1003,1001003)&&host.Current(1003)!=null,"late pause cannot erase newer data");
+  Check(host.Ingest(Horizon(4),1010,1001010),"Horizon producer clock wraps");
+  var wrapped=Map(host.Current(1010));Check(Convert.ToInt64(wrapped["sampleTime"])==10&&
+   object.Equals(wrapped["streamEpoch"],g["streamEpoch"]),"Horizon wrap preserves continuous producer clock");
+  var optional=Horizon(7);F(optional,164,float.NaN);optional[319]=0;
+  Check(host.Ingest(optional,1013,1001013)&&Convert.ToInt32(Map(host.Current(1013))["gear"])==-1,
+   "an optional invalid corner does not invalidate the native packet or reverse gear");
+  Check(!host.Ingest(Horizon(9,3434,0),1014,1001014)&&host.Current(1015)==null,"Horizon stopped driving withdraws active telemetry");
+  Check(!host.Ingest(Horizon(8),1015,1001015)&&host.Current(1015)==null,"a pre-pause frame cannot revive the native source");
+  Check(host.Ingest(Horizon(10),1016,1001016)&&!object.Equals(Map(host.Current(1016))["streamEpoch"],g["streamEpoch"]),
+   "Horizon resume enters a fresh epoch");
+  Check(!host.Ingest(Horizon(8),1017,1001017),"late Horizon UDP is rejected");
+  Check(!host.Ingest(new byte[300],1200,1001017)&&host.Current(1417)==null,"truncated or frozen native stream expires");
+  var invalid=Horizon(11);F(invalid,256,float.PositiveInfinity);
+  Check(!host.Ingest(invalid,1420,1001420),"invalid core speed cannot claim the stream");
+  Check(host.Ingest(Horizon(1,3435),1425,1001425),"new car may reset producer clock");
+  for(uint i=0;i<540;i++)host.RecordTiming(Horizon(i),i,i+2,i+5,(int)i,i%2==0,77);
+  var clocks=Map(host.ReadTiming());
+  var recordRows=(System.Collections.IList)clocks["records"];
+  var firstRecord=(Dictionary<string,object>)recordRows[0];
+  var lastRecord=(Dictionary<string,object>)recordRows[511];
+  Check(recordRows.Count==512&&Convert.ToInt32(firstRecord["producerTick"])==28&&
+   Convert.ToInt32(lastRecord["queuedBytes"])==539&&Convert.ToInt32(lastRecord["waitTicks"])==2&&
+   Convert.ToInt32(lastRecord["dispatchTicks"])==3&&Convert.ToInt32(clocks["threadId"])==77,
+   "bounded receive diagnostics preserve queue size, timing, wire tick and newest records in order");
+  var independent=new HorizonPacketStream(5300);
+  Check(independent.Ingest(Horizon(600),2000,1202000,"127.0.0.1:10"),"first healthy relay");
+  var originalRelay=Map(independent.Current(2000));
+  Check(!independent.Ingest(Horizon(610,3435),2010,1202010,"127.0.0.1:12"),
+   "second relay cannot silently mix identities into a healthy stream");
+  var noRpm=Horizon(621);F(noRpm,8,float.NaN);
+  Check(independent.Ingest(noRpm,2401,1202401,"127.0.0.1:12"),"another relay can take over after expiry with missing RPM");
+  var nextRelay=Map(independent.Current(2401));
+  var transport=(Dictionary<string,object>)nextRelay["transport"];
+  Check(Convert.ToInt32(transport["port"])==5300,"Horizon publishes the actual receiver port");
+  Check(nextRelay["maxRpm"]==null&&Convert.ToDouble(nextRelay["speedKmh"])==72&&
+   !object.Equals(originalRelay["streamEpoch"],nextRelay["streamEpoch"]),
+   "optional RPM stays unknown, receiver takeover starts a clean epoch without losing speed");
  }
  static void Main(string[] args){
   CheckHorizon();

@@ -6,7 +6,14 @@ for(const only of ['ratio','angle']){s=state();s.game.wheels.forEach(w=>{delete 
 s=state();s.game.wheels.forEach(w=>{w.load=0;});m=new Model();m.update(s,0);s.game.packet++;v=m.update(s,80);assert(v.unloaded.every(Boolean),'declared valid zero loads mean a genuine unloaded state');
 delete s.game.capabilities;m=new Model();v=m.update(s,0);assert(!v.loadKnown&&!v.unloaded.some(Boolean),'zero-filled unsupported loads must not hide independent telemetry');
 s=state();m=new Model();m.update(s,0);assert(!m.update(s,401).fresh);s.game.packet++;assert(m.update(s,420).fresh);s.game.paused=true;s.game.packet++;assert(!m.update(s,440).fresh);s.game.paused=false;s.game.packet++;assert(m.update(s,460).fresh);
-for(const driven of [[0,1],[2,3],[0,1,2,3]]){s=state();s.game.wheels.forEach((w,i)=>{w.angle=0;w.ratio=driven.includes(i)?.95:0;w.fx=driven.includes(i)?-1500:0;});v=new Model().update(s,0);assert(v.drive?.severity>.8,'driven wheels are detected from slip, not drive-layout/game/force-coordinate labels');}
+for(const driven of [[0,1],[2,3],[0,1,2,3]]){
+ s=state();s.game.gear=3;s.game.capabilities.longitudinalForceConvention='wheel-forward-positive';
+ s.game.wheels.forEach((w,i)=>{w.angle=0;w.ratio=driven.includes(i)?.95:0;w.fx=driven.includes(i)?-1500:0;});
+ m=new Model();assert.equal(m.update(s,0).drive,null,'one slip sample does not signal sustained slip');
+ s.game.packet++;s.game.sampleTime+=85;v=m.update(s,85);
+ assert.equal(v.drive?.state,'yellow','any driven axle can signal sustained slip without drive-layout labels');
+ assert.equal(v.drive.evidence,'sustained-slip','opposite force is not evidence of a force response');
+}
 s=state();m=new Model();s.game.wheels[0].load=null;s.game.wheels[1].fy=null;
 for(let t=0;t<=100;t+=25){s.game.packet++;s.game.sampleTime=1000+t;s.game.wheels.forEach(w=>{w.angle=0;w.ratio=.04+t*.0006;w.fx=1800;});v=m.update(s,t);}
 assert.deepEqual(v.loadKnownWheels,[false,true,true,true]);assert(v.grip.wheels[1].axisResponses.some(x=>x.axis==='longitudinal'),'missing lateral force cannot disable observed longitudinal response');assert(v.grip.wheels[2].axisResponses.length,'one missing load cannot disable another wheel');

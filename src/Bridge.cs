@@ -13,8 +13,8 @@ using System.IO.MemoryMappedFiles;
 using SharpDX.DirectInput;
 
 class Bridge {
- static readonly string profile=OverlayLifecyclePaths.ProfileDirectory();
  static readonly string root=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".."));
+ static readonly string profile=OverlayLifecyclePaths.ProfileDirectory();
  static readonly object gate=new object();
  [ThreadStatic] static JavaScriptSerializer threadJson;
  static JavaScriptSerializer json {get{return threadJson??(threadJson=new JavaScriptSerializer(){MaxJsonLength=1048576});}}
@@ -48,6 +48,19 @@ class Bridge {
     return true;
    }
   }catch{return false;}
+ }
+ static bool LoadHorizonRelay(){
+  try{
+   string file=Path.Combine(profile,"runtime","desktop.json");
+   var desktop=File.Exists(file)?json.Deserialize<Dictionary<string,object>>(WatchedFile.ReadText(file)):null;
+   var relay=Map(Get(desktop,"fh6Relay"));
+   double listen=Number(Get(relay,"listenPort",20067),double.NaN),forward=Number(Get(relay,"forwardPort",20066),double.NaN);
+   int input=listen>=1&&listen<=65535&&listen==Math.Floor(listen)?(int)listen:0;
+   int output=forward>=1&&forward<=65535&&forward==Math.Floor(forward)?(int)forward:0;
+   NativeUdpTelemetry.ConfigureHorizonRelay(object.Equals(Get(relay,"enabled"),true),input,output);
+   return true;
+  }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+  catch(ArgumentException){return false;}catch(InvalidOperationException){return false;}
  }
  sealed class LedObservation {
   internal readonly Dictionary<string,object> Values;
@@ -106,13 +119,15 @@ class Bridge {
    using(new WatchedFile(Path.Combine(profile,"settings.json"),LoadConfig))
    using(new WatchedFile(Path.Combine(profile,"assets","layout.json"),()=>{Interlocked.Increment(ref layoutRevision);return true;}))
    using(new WatchedFile(Path.Combine(root,"runtime","led-state.json"),LoadLed)){
-    SimHubTelemetry.Start(()=>settings.SimHubPort);NativeUdpTelemetry.Start();
+    SimHubTelemetry.Start(()=>settings.SimHubPort);NativeUdpTelemetry.Start(settings.HorizonForwardPort);
+    using(var horizonRelaySettings=new WatchedFile(Path.Combine(profile,"runtime","desktop.json"),LoadHorizonRelay)){
     new Thread(DiscoverControllers){IsBackground=true,Name="DirectInput discovery"}.Start();
     new Thread(Capture){IsBackground=true,Name="DirectInput capture"}.Start();
     var server=new TcpListener(IPAddress.Loopback,port);
     server.Start();
     Console.WriteLine("SimRacingOverlay: http://127.0.0.1:"+port);
     while(true){var client=server.AcceptTcpClient();ThreadPool.QueueUserWorkItem(_=>Serve(client));}
+    }
    }
   }
  }
@@ -247,8 +262,8 @@ class Bridge {
   };
   return result;
  }
- static bool? Selected(string state,string source,string name,string alternative=null,string extra=null){
-  return state=="selected"?(bool?)(source==name||source==alternative||source==extra):state=="no-source"?(bool?)false:null;
+ static bool? Selected(string state,string source,params string[] names){
+  return state=="selected"?(bool?)names.Contains(source):state=="no-source"?(bool?)false:null;
  }
  static int I(byte[] data,int offset){return BitConverter.ToInt32(data,offset);}
  static Dictionary<string,object> Game(){
@@ -297,6 +312,7 @@ class Bridge {
   var snapshot=latestInput??new InputSnapshot(0,null,discoveredControllers??NoControllers,NoSamples,settings,0,0,"");
   var now=ClockMs();
   var result=ProjectState(snapshot,game,now,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+  result["horizonRelay"]=NativeUdpTelemetry.HorizonRelayState();
   result["layoutRevision"]=Volatile.Read(ref layoutRevision);
   var led=latestLed;
   if(led!=null&&now<led.ExpiresAt){
@@ -354,23 +370,6 @@ class Bridge {
   return result;
  }
  internal static void Validate(Dictionary<string,object> cfg){double range=Number(Get(cfg,"steeringRange"),900);if(range<180||range>2520)throw new ArgumentException("Steering range must be 180..2520");var inputs=Map(Get(cfg,"inputs"));if(inputs!=null)foreach(var e in inputs){if(e.Key=="handbrakeInputs"){var list=e.Value as System.Collections.IEnumerable;if(list==null)throw new ArgumentException("Invalid handbrake mapping");int count=0;foreach(var x in list){var one=new Dictionary<string,object>{{"inputs",new Dictionary<string,object>{{"handbrake",x}}}};Validate(one);if(++count>4)throw new ArgumentException("Too many handbrake inputs");}continue;}var m=Map(e.Value);if(m==null)throw new ArgumentException("Invalid input mapping");if(!new[]{"X","Y","Z","RotationX","RotationY","RotationZ","Slider0","Slider1"}.Contains(Convert.ToString(Get(m,"axis"))))throw new ArgumentException("Unknown input axis");if(Number(Get(m,"max"),65535)-Number(Get(m,"min"),0)<100)throw new ArgumentException("Axis calibration span too small");}}
- static void Serve(TcpClient c){using(c)try{c.ReceiveTimeout=3000;c.SendTimeout=3000;using(var stream=c.GetStream()){var bytes=new System.Collections.Generic.List<byte>();while(bytes.Count<16384){int b=stream.ReadByte();if(b<0)return;bytes.Add((byte)b);int n=bytes.Count;if(n>=4&&bytes[n-4]==13&&bytes[n-3]==10&&bytes[n-2]==13&&bytes[n-1]==10)break;}var lines=Encoding.ASCII.GetString(bytes.ToArray()).Split(new[]{"\r\n"},StringSplitOptions.None);var request=lines[0].Split(' ');if(request.Length<2)return;string method=request[0],url=request[1].Split('?')[0];var headers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);foreach(string l in lines.Skip(1)){int i=l.IndexOf(':');if(i>0)headers[l.Substring(0,i)]=l.Substring(i+1).Trim();}if(method=="GET"&&(url=="/events"||url=="/steering-events")){c.NoDelay=true;(url=="/events"?events:steeringEvents).Serve(stream);return;}byte[] data;string type="application/json; charset=utf-8",status="200 OK";
-  if(method=="GET"&&url=="/telemetry-status")data=Encoding.UTF8.GetBytes(json.Serialize(TelemetryDiagnostics()));
-  else if(method=="GET"&&url=="/clock")data=Encoding.UTF8.GetBytes("{}");
-  else if(method=="GET"&&url=="/state"){
-   data=events.ReadHttp();
-   if(data==null){status="503 Service Unavailable";data=Encoding.UTF8.GetBytes("{\"connected\":false,\"error\":\"Telemetry snapshot unavailable\"}");}
-  }
-  else if(method=="GET"&&url=="/api/settings"){data=Encoding.UTF8.GetBytes(json.Serialize(settings.Values));}
-  else if(method=="POST"&&url=="/api/settings"){string t,origin;bool auth=headers.TryGetValue("X-Overlay-Token",out t)&&t==token;bool local=!headers.TryGetValue("Origin",out origin)||origin=="http://127.0.0.1:"+port||origin=="http://localhost:"+port;int length;if(!auth||!local){status="403 Forbidden";data=Encoding.UTF8.GetBytes("{}");}else if(!headers.ContainsKey("Content-Length")||!int.TryParse(headers["Content-Length"],out length)||length<2||length>65536){status="413 Payload Too Large";data=Encoding.UTF8.GetBytes("{}");}else{var body=new byte[length];int n=0,r;while(n<length&&(r=stream.Read(body,n,length-n))>0)n+=r;if(n!=length)return;try{var incoming=json.Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(body));Validate(incoming);SaveConfig(incoming);data=Encoding.UTF8.GetBytes("{\"ok\":true}");}catch(Exception e){status="400 Bad Request";data=Encoding.UTF8.GetBytes(json.Serialize(new{error=e.Message}));}}}
-  else if(method=="GET"){var relative=Uri.UnescapeDataString(url).TrimStart('/');if(relative=="")relative="index.html";if(relative=="setup")relative="setup.html";var ext=Path.GetExtension(relative).ToLowerInvariant();var file=StaticFile(relative,ext);if(file==null){status="404 Not Found";data=Encoding.UTF8.GetBytes("{}");}else{data=File.ReadAllBytes(file);type=ext==".js"?"text/javascript":ext==".css"?"text/css":ext==".svg"?"image/svg+xml":ext==".png"?"image/png":ext==".json"?"application/json":"text/html; charset=utf-8";}}
-  else{status="405 Method Not Allowed";data=Encoding.UTF8.GetBytes("{}");}
-  var clockHeaders=method=="GET"&&(url=="/state"||url=="/clock")?
-   "X-Overlay-Clock-Ms: "+ClockMs().ToString("R",CultureInfo.InvariantCulture)+"\r\nX-Overlay-Clock-Epoch: "+hardwareEpoch+"\r\n":"";
-  var h=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Type: "+type+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Length: "+data.Length+"\r\n"+clockHeaders+"Connection: close\r\n\r\n");stream.Write(h,0,h.Length);stream.Write(data,0,data.Length);
- }}catch{}}
-
- const int HardwareValidForMs=100;
  static string StaticFile(string relative,string ext) {
   string[] parts=relative.Split('/');
   if(parts.Any(p=>p.Length==0||p.TrimEnd('.', ' ')!=p||p.IndexOfAny(Path.GetInvalidFileNameChars())>=0||p.Contains("\\")))return null;
@@ -390,6 +389,24 @@ class Bridge {
   }
   return file;
  }
+ static void Serve(TcpClient c){using(c)try{c.ReceiveTimeout=3000;c.SendTimeout=3000;using(var stream=c.GetStream()){var bytes=new System.Collections.Generic.List<byte>();while(bytes.Count<16384){int b=stream.ReadByte();if(b<0)return;bytes.Add((byte)b);int n=bytes.Count;if(n>=4&&bytes[n-4]==13&&bytes[n-3]==10&&bytes[n-2]==13&&bytes[n-1]==10)break;}var lines=Encoding.ASCII.GetString(bytes.ToArray()).Split(new[]{"\r\n"},StringSplitOptions.None);var request=lines[0].Split(' ');if(request.Length<2)return;string method=request[0],url=request[1].Split('?')[0];var headers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);foreach(string l in lines.Skip(1)){int i=l.IndexOf(':');if(i>0)headers[l.Substring(0,i)]=l.Substring(i+1).Trim();}if(method=="GET"&&(url=="/events"||url=="/steering-events")){c.NoDelay=true;(url=="/events"?events:steeringEvents).Serve(stream);return;}byte[] data;string type="application/json; charset=utf-8",status="200 OK";
+  if(method=="GET"&&url=="/telemetry-status")data=Encoding.UTF8.GetBytes(json.Serialize(TelemetryDiagnostics()));
+  else if(method=="GET"&&url=="/telemetry-udp-timing")data=Encoding.UTF8.GetBytes(json.Serialize(NativeUdpTelemetry.HorizonTiming()));
+  else if(method=="GET"&&url=="/clock")data=Encoding.UTF8.GetBytes("{}");
+  else if(method=="GET"&&url=="/state"){
+   data=events.ReadHttp();
+   if(data==null){status="503 Service Unavailable";data=Encoding.UTF8.GetBytes("{\"connected\":false,\"error\":\"Telemetry snapshot unavailable\"}");}
+  }
+  else if(method=="GET"&&url=="/api/settings"){data=Encoding.UTF8.GetBytes(json.Serialize(settings.Values));}
+  else if(method=="POST"&&url=="/api/settings"){string t,origin;bool auth=headers.TryGetValue("X-Overlay-Token",out t)&&t==token;bool local=!headers.TryGetValue("Origin",out origin)||origin=="http://127.0.0.1:"+port||origin=="http://localhost:"+port;int length;if(!auth||!local){status="403 Forbidden";data=Encoding.UTF8.GetBytes("{}");}else if(!headers.ContainsKey("Content-Length")||!int.TryParse(headers["Content-Length"],out length)||length<2||length>65536){status="413 Payload Too Large";data=Encoding.UTF8.GetBytes("{}");}else{var body=new byte[length];int n=0,r;while(n<length&&(r=stream.Read(body,n,length-n))>0)n+=r;if(n!=length)return;try{var incoming=json.Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(body));Validate(incoming);SaveConfig(incoming);data=Encoding.UTF8.GetBytes("{\"ok\":true}");}catch(Exception e){status="400 Bad Request";data=Encoding.UTF8.GetBytes(json.Serialize(new{error=e.Message}));}}}
+  else if(method=="GET"){var relative=Uri.UnescapeDataString(url).TrimStart('/');if(relative=="")relative="index.html";if(relative=="setup")relative="setup.html";var ext=Path.GetExtension(relative).ToLowerInvariant();var file=StaticFile(relative,ext);if(file==null){status="404 Not Found";data=Encoding.UTF8.GetBytes("{}");}else{data=File.ReadAllBytes(file);type=ext==".js"?"text/javascript":ext==".css"?"text/css":ext==".svg"?"image/svg+xml":ext==".png"?"image/png":ext==".json"?"application/json":"text/html; charset=utf-8";}}
+  else{status="405 Method Not Allowed";data=Encoding.UTF8.GetBytes("{}");}
+  var clockHeaders=method=="GET"&&(url=="/state"||url=="/clock")?
+   "X-Overlay-Clock-Ms: "+ClockMs().ToString("R",CultureInfo.InvariantCulture)+"\r\nX-Overlay-Clock-Epoch: "+hardwareEpoch+"\r\n":"";
+  var h=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Type: "+type+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Length: "+data.Length+"\r\n"+clockHeaders+"Connection: close\r\n\r\n");stream.Write(h,0,h.Length);stream.Write(data,0,data.Length);
+ }}catch{}}
+
+ const int HardwareValidForMs=100;
  static readonly string hardwareEpoch=Guid.NewGuid().ToString("N");
  static readonly Controller[] NoControllers=new Controller[0];
  static readonly DeviceSample[] NoSamples=new DeviceSample[0];
@@ -498,7 +515,7 @@ class Bridge {
   internal readonly Binding Steering,Throttle,Brake;
   internal readonly Binding[] Handbrakes;
   internal readonly double SteeringRange;
-  internal readonly int SimHubPort;
+  internal readonly int SimHubPort,HorizonForwardPort;
   internal Settings(Dictionary<string,object> values){
    Values=values;
    var inputs=Map(Get(values,"inputs"));
@@ -511,6 +528,8 @@ class Bridge {
     single==null?new Binding[0]:new[]{single};
    SteeringRange=Clamp(Number(Get(values,"steeringRange"),900),180,2520);
    SimHubPort=(int)Clamp(Number(Get(values,"simHubPort"),8888),1024,65535);
+   double requestedPort=Number(Get(values,"horizonForwardPort"),0);
+   HorizonForwardPort=requestedPort>=1024&&requestedPort<=65535&&Math.Floor(requestedPort)==requestedPort?(int)requestedPort:0;
   }
  }
 

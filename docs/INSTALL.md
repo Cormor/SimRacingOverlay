@@ -1,12 +1,16 @@
 # Windows 安装与复建
 
-正式入口是 [Releases](https://github.com/Cormor/SimRacingOverlay/releases) 已发布版本的 `SimRacingOverlay-版本号-Setup.exe`。本文命令以当前源码构建的 1.6.0 安装包为例，公开附件以 Releases 为准。双击后选择安装目录并安装；默认位置为当前用户文档目录下的 `AI\Apps\SimRacingOverlay`，无需管理员权限。完成后在开始菜单打开 **SimRacingOverlay**，默认进入管理窗口。安装界面与启动入口均不显示控制台。
+正式入口是 [Releases](https://github.com/Cormor/SimRacingOverlay/releases) 已发布版本的 `SimRacingOverlay-版本号-Setup.exe`。本文命令以 1.8.0 安装包为例，公开附件以 Releases 为准。双击后选择安装目录并安装；默认位置为当前用户文档目录下的 `AI\Apps\SimRacingOverlay`，无需管理员权限。完成后在开始菜单打开 **SimRacingOverlay**，默认进入管理窗口。安装界面与启动入口均不显示控制台。
 
 日常使用开始菜单和托盘。重复的 `Start.cmd`、`Setup.ps1` 手动入口已移除；升级会删除本安装旧清单已登记的这两个文件。`Start-Overlay.ps1`、`Stop-Overlay.ps1` 是启动器及集成的内部依赖，继续保留。
 
 安装器完全离线，内嵌程序文件、Electron 运行环境和卸载器。它在当前用户的 Windows“已安装的应用”中登记 SimRacingOverlay，版本沿用包内 `VERSION`。安装器不修改 OBS 场景、SimHub 插件或第三方设置，也不新增开机启动；已有属于本应用的开机启动项会保留并指向安装目录。
 
 安装或升级先通过应用自身的退出协议保存并关闭桌面叠加层，再停止本应用的桥接、观察器与启动监视器。若桌面仍需用户处理未完成编辑，安装会显示实际错误并停止。
+
+### 游戏运行时更新 OpenXR 层
+
+OpenXR 游戏加载 DLL 后会在进程内保留所加载的版本。检查是否能更新安装目录时，使用同卷的 Windows 原子文件替换结果作为依据，并保留可恢复的旧文件。游戏中可见的效果由已加载的层和当前会话使用的画面协议决定。升级既有 OpenXR 会话时，新辅助进程可继续提供旧层支持的头随 HUD。新位置范围和空间固定需要游戏在下次启动时加载新层。安装验收分别记录 Setup 结果、安装文件哈希、游戏实际加载的层和头显观察。
 
 ## 用户数据与旧入口迁移
 
@@ -36,17 +40,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\build-installer.
 ```powershell
 # 显示安装界面，预填安装路径和迁移来源。
 $installRoot = Join-Path $env:USERPROFILE 'Documents\AI\Apps\SimRacingOverlay'
-.\SimRacingOverlay-1.6.0-Setup.exe --root $installRoot `
+.\SimRacingOverlay-1.8.0-Setup.exe --root $installRoot `
   --migration-source 'C:\work\SimRacingOverlay'
 
 # 自动安装：调用者等待进程结束，退出码 0 表示完成，1 表示失败。
-$p = Start-Process .\SimRacingOverlay-1.6.0-Setup.exe -Wait -PassThru `
+$p = Start-Process .\SimRacingOverlay-1.8.0-Setup.exe -Wait -PassThru `
   -ArgumentList ('--quiet --root "' + $installRoot + '"') `
   -RedirectStandardError .\install-error.txt
 $p.ExitCode
 ```
 
-`tools/Install-App.ps1` 也支持 `-Payload <已解压根目录>`、`-InstallPath` 和 `-MigrationSource`；直接调用时程序包必须已包含构建器生成的 `runtime/SimRacingUninstall.exe`。通常使用独立 Setup 即可。静默调用失败的错误写入标准错误流；界面调用失败时直接显示错误。`--restart` 会在成功安装后通过同一 GUI 启动器重新启动应用；应用内的完整更新入口使用该参数。算法 hotfix、本地替换和完整升级后的算法选择规则见 [UPDATES.md](UPDATES.md)。
+`tools/Install-App.ps1` 也支持 `-Payload <已解压根目录>`、`-InstallPath` 和 `-MigrationSource`；直接调用时程序包必须已包含构建器生成的 `runtime/SimRacingUninstall.exe`。通常使用独立 Setup 即可。静默调用失败的错误写入标准错误流；界面调用失败时直接显示错误。`--restart` 会在成功安装后通过同一 GUI 启动器重新启动应用；应用内的完整更新入口使用该参数。自动安装可同时指定 `--no-activate`，使管理窗口打开时不主动切换前台焦点。算法 hotfix、本地替换和完整升级后的算法选择规则见 [UPDATES.md](UPDATES.md)。
 
 ## 管理窗口启动确认
 

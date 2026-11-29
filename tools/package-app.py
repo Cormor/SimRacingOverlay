@@ -30,12 +30,12 @@ for name in ('lixing-update.cjs','config.cjs','release-certificate.cer'):
   raise RuntimeError('Shared update component hash mismatch: '+name)
  copy(root/relative,relative)
 copy(root/vendor/'SOURCE.json',vendor/'SOURCE.json')
-for name in ('SimRacingBridge.exe','SimRacingLauncher.exe','OverlayLifecycle.dll','SimRacingHudLayer.exe','native-build.json'):
+for name in ('SimRacingBridge.exe','SimRacingHorizonLocalCopy.exe','SimRacingLauncher.exe','OverlayLifecycle.dll','SimRacingHudLayer.exe','SimRacingOpenXR.dll','SimRacingOpenXR.json','SimRacingVrHost.exe','openvr_api.dll','openvr-LICENSE.txt','openxr-LICENSE.txt','native-build.json'):
  copy(a.native/name,Path('runtime')/name)
 for name in ('SimRacingOverlay.SimHub.dll','MozaLedObserver.exe','SharpDX.dll','SharpDX.DirectInput.dll'):
  copy(root/'runtime'/name,Path('runtime')/name)
 shutil.copytree(root/'runtime/electron',out/'runtime/electron')
-for name in ('INSTALL.md','UPDATES.md','COMPONENT-PLUGINS.md','COMPONENT-EXPERIENCE.md','COMPONENT-ACCESSIBILITY.md','SUPPORT-DEVELOPMENT.md','FH6-TELEMETRY.md'):
+for name in ('INSTALL.md','VR.md','FH6-TELEMETRY.md','UPDATES.md','COMPONENT-PLUGINS.md','COMPONENT-EXPERIENCE.md','COMPONENT-ACCESSIBILITY.md','SUPPORT-DEVELOPMENT.md'):
  if (root/'docs'/name).exists():copy(root/'docs'/name,Path('docs')/name)
 # A ready-to-import current baseline is shipped as an editable compatibility example.
 algorithm_names=('telemetry-context.js','tyre-response.js','steering-advisor.js','reserve.js','grip.js','handling.js','legacy-chassis-response.js','chassis-response.js','suspension-contact.js','realtime-response.js','feedback-research.js','pedal-traction.js','assist.js','g-ball.js')

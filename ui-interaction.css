@@ -8,11 +8,52 @@
 .fact-list{margin:0}.fact-list>div{padding:16px 0;border-bottom:1px solid var(--border)}.fact-list>div:last-child{border:0;padding-bottom:0}.fact-list dt{font-size:14px;color:var(--text-muted);margin-bottom:8px}.fact-list dd{margin:0;font-weight:600}.fact-list dd.muted{font-weight:400;margin-top:8px;overflow-wrap:anywhere}.fact-list dd:has(button){margin-top:12px}.fact-list [data-tone=success]{color:var(--success)}.fact-list [data-tone=warning]{color:var(--warning)}
 .task-entry-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:24px}.task-entry{display:block;text-align:left;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;min-height:112px}.task-entry:hover{background:var(--surface-raised);border-color:var(--accent)}.task-entry strong{display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:16px}.task-entry>span{display:block;margin-top:8px;font-size:14px;color:var(--text-muted)}.task-entry .lx-icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5}.task-entry:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 .driving-session{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-top:24px;padding-top:20px;border-top:1px solid var(--border)}.driving-session h2{font-size:18px;margin:0}.driving-session p{margin:6px 0 0}.driving-session #overviewGStatus:empty{display:none}
-.settings-disclosure{margin-top:20px;border-top:1px solid var(--border);padding-top:4px}.settings-disclosure>summary{min-height:44px;padding:10px 0;cursor:pointer;font-weight:600}.settings-disclosure>div{padding:12px 0 0}.settings-disclosure summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px}.settings-disclosure .lx-field:last-child{margin-bottom:8px}.fact-value{font-weight:600;margin-top:16px}.inline-feedback{font-size:14px;margin:12px 0 0;overflow-wrap:anywhere}.inline-feedback[data-tone=danger]{color:var(--danger);border-left:3px solid var(--danger);padding:8px 12px}.obs-card{margin-top:24px}.obs-address-row{display:flex;align-items:center;gap:16px}.obs-address-row p{flex:1;min-width:0;margin:0;user-select:text}.obs-address-row button{flex:none}
+.settings-disclosure{margin-top:20px;border-top:1px solid var(--border);padding-top:4px}.settings-disclosure>h3,.settings-disclosure>h4{margin:0}.settings-disclosure>[data-lx-fold]{padding-top:12px}.settings-disclosure .lx-field:last-child{margin-bottom:8px}.fact-value{font-weight:600;margin-top:16px}.inline-feedback{font-size:14px;margin:12px 0 0;overflow-wrap:anywhere}.inline-feedback[data-tone=danger]{color:var(--danger);border-left:3px solid var(--danger);padding:8px 12px}.obs-address-row{display:flex;align-items:end;gap:12px}.obs-address-row button{flex:none}
 .selection-empty{padding:36px 0;text-align:center}.selection-empty h3{margin:0 0 8px}.selection-empty p{margin:0}.reference-hint{font-size:14px!important;flex-basis:100%;margin:0;padding:0 0 4px}.reference>span{display:block}.reference .lx-button{min-width:64px}.stage-controls{gap:8px;align-content:center;min-height:88px}.edit-footer .lx-status{color:var(--text-muted)}.edit-footer .lx-status[data-tone=danger]{color:var(--danger)}
 #page-components{display:flex;flex-direction:column;overflow:hidden}.component-grid{flex:1;min-height:0;overflow:auto;align-items:start;padding:3px 4px 16px 3px;margin:0 -4px 0 -3px;grid-template-columns:minmax(280px,340px) minmax(320px,1fr)}.component-options h3{margin:20px 0 12px}.component-options h3:first-child{margin-top:0}.component-description{font-size:14px;color:var(--text-muted);margin:0 0 16px}.component-fixed-value{font-size:16px;margin:0;padding:10px 0;user-select:text;overflow-wrap:anywhere}.component-commit{flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0 0;border-top:1px solid var(--border);background:var(--canvas);min-height:68px}.component-commit .component-actions{margin:0;flex-shrink:0;justify-content:flex-end}.component-commit-status{min-width:0}.component-commit-status .lx-status{background:transparent;border:0;padding:0;min-height:0;font-size:14px;margin:0}.component-commit-status .lx-status[data-tone=danger]{color:var(--danger)}.draft-directory{font-size:14px;position:relative;margin-top:4px}.draft-directory summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px;color:var(--text-muted)}.draft-directory summary:before{content:'▸'}.draft-directory[open] summary:before{content:'▾'}.draft-directory>div{position:absolute;z-index:60;bottom:100%;left:0;min-width:min(320px,60vw);max-height:min(360px,60vh);overflow:auto;background:var(--surface-raised);border:1px solid var(--border);border-radius:8px;padding:8px;box-shadow:0 8px 24px #0003}.draft-directory button{display:block;width:100%;text-align:left;margin-bottom:4px;white-space:normal}.component-package{margin-top:20px}.component-package h2{font-size:16px}.component-comparison .component-preview-source-select{margin-bottom:12px;max-width:260px}.component-comparison .preview-source{border:0;background:none;padding:0;margin:0 0 12px}.component-preview-pair figcaption{font-size:14px}
 .face-use-status{border-left:0;background:none;padding:0;margin:16px 0;color:var(--text)}.face-use-status #activeFaceStatus{color:var(--text)}.face-use-status:has(#browsingFaceStatus:not([hidden])){border-left:3px solid var(--accent);padding-left:12px}.face-use-status p{font-size:14px}.lx-field small{display:block;margin-top:8px;font-size:14px;color:var(--text-muted)}
 @media(max-width:1199px){.driving-overview{grid-template-columns:1fr}.component-grid{grid-template-columns:minmax(260px,320px) minmax(260px,1fr)}.settings-page{padding:24px}.task-entry-grid{gap:12px}.task-entry{padding:16px}.task-entry>span{overflow-wrap:anywhere}.component-commit{flex-wrap:wrap;gap:8px}.component-commit .component-actions{margin-left:auto}}
-@media(max-width:999px){.nav-group-label{display:none}.app-nav .nav-bottom p{display:none}.app-nav .nav-bottom .lx-nav-item{padding:8px}.task-entry-grid{grid-template-columns:1fr}.task-page-heading{flex-wrap:wrap}.task-page-heading h1{font-size:24px}.component-grid{grid-template-columns:1fr}.component-commit .component-actions{flex-wrap:wrap;flex-shrink:1}.heading-actions{gap:8px}.obs-address-row{flex-wrap:wrap}.driving-session{flex-wrap:wrap}}
+@media(max-width:999px){.nav-group-label{display:none}.app-nav .nav-bottom p{display:none}.app-nav .nav-bottom .lx-nav-item{padding:8px}.task-entry-grid{grid-template-columns:1fr}.task-page-heading{flex-wrap:wrap}.task-page-heading h1{font-size:24px}.component-grid{grid-template-columns:1fr}.component-commit .component-actions{flex-wrap:wrap;flex-shrink:1}.heading-actions{gap:8px}.driving-session{flex-wrap:wrap}}
 body.direct-edit-mode .nav-group-label,body.direct-edit-mode #referenceHint{display:none}body.direct-edit-mode .stage-controls{min-height:44px}body.direct-edit-mode .reference>span{display:none}
 #page-updates .update-card>.section-heading{margin-bottom:8px}#page-updates .section-heading h2{margin-bottom:4px}#page-updates .section-heading p{margin:0}#page-updates .update-card>.lx-status{background:none;border:0;padding:4px 0;min-height:0;margin:12px 0;font-size:14px}#page-updates .update-card>.lx-status[data-tone=danger]{border-left:3px solid var(--danger);padding:8px 12px}#updateReleaseCard>.settings-disclosure{border:0;padding:0;margin:0}.update-actions:not(:has(button:not([hidden]))){display:none}
+
+/* Display and connection tasks: tabs own the panels, and each panel owns its actions. */
+#connectionTabs { margin-bottom: var(--space-4); }
+.connection-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.connection-panel > .lx-surface { min-width: 0; }
+.connection-panel .shortcut-card { margin-top: 0; }
+.connection-panel .lx-status { margin-block: var(--space-3); }
+.connection-panel p:last-child { margin-bottom: 0; }
+.connection-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+}
+.connection-fields .lx-field { margin: 0; }
+.connection-panel .lx-switch { margin-bottom: var(--space-3); }
+.connection-panel .muted { overflow-wrap: anywhere; }
+.connection-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+#vrPlacement .connection-actions { margin-top: var(--space-3); }
+#vrHint, #vrPlacementHint { margin: var(--space-3) 0; }
+.number-stepper { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; gap: 4px; }
+.number-stepper .lx-button { padding-inline: 0; }
+.fh6-panel { margin-top: var(--space-4); }
+.fh6-panel > .lx-field { max-width: 340px; }
+.obs-address-row .lx-field { flex: 1; margin: 0; }
+.shortcut-row-heading { margin: 0; }
+.shortcut-row-heading > div { display: grid; gap: var(--space-1); }
+.shortcut-row-heading dt { color: var(--text); font-weight: 600; }
+.stage-grid-tools .lx-switch { min-width: 0; }
+@media (max-width: 1120px) {
+  .connection-panel { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .connection-fields { grid-template-columns: minmax(0, 1fr); }
+  .obs-address-row { flex-wrap: wrap; }
+  .obs-address-row > .lx-field { flex-basis: 100%; }
+}

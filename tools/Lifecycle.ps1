@@ -19,7 +19,7 @@ function Enter-OverlayLock {
 }
 function Exit-OverlayLock($Mutex) {if($Mutex){try{$Mutex.ReleaseMutex()}finally{$Mutex.Dispose()}}}
 function Get-OverlayProcesses([string]$Root,[string]$Kind) {
- $relative=switch($Kind){'bridge'{'runtime\SimRacingBridge.exe'}'desktop'{'runtime\electron\electron.exe'}'observer'{'runtime\MozaLedObserver.exe'}'watcher'{'runtime\SimRacingLauncher.exe'}default{throw 'Unknown overlay process kind.'}}
+ $relative=switch($Kind){'bridge'{'runtime\SimRacingBridge.exe'}'desktop'{'runtime\electron\electron.exe'}'observer'{'runtime\MozaLedObserver.exe'}'vrhost'{'runtime\SimRacingVrHost.exe'}'watcher'{'runtime\SimRacingLauncher.exe'}default{throw 'Unknown overlay process kind.'}}
  $exe=Join-Path $Root $relative;$name=[IO.Path]::GetFileName($exe)
  foreach($item in @([OverlayLifecyclePaths]::Processes($exe,($Kind -in @('desktop','watcher'))))) {
   if(!$item.ExecutablePath){continue}
@@ -121,7 +121,7 @@ function Stop-OverlayRuntime([string]$Root,[switch]$Pause) {
   New-Item -ItemType Directory -Force -Path $profileRuntime | Out-Null
   Write-OverlayJson (Join-Path $profileRuntime 'autostart.paused') @{paused=$true}
  }
- foreach($kind in @('bridge','observer')) {
+ foreach($kind in @('bridge','observer','vrhost')) {
   foreach($item in @(Get-OverlayProcesses $Root $kind)) {
    try{$process=[Diagnostics.Process]::GetProcessById($item.ProcessId)}catch [ArgumentException]{continue}
    try{if(!$process.HasExited){$process.Kill()};if(!$process.WaitForExit(10000)){throw ('The '+$kind+' process did not stop.')}}finally{$process.Dispose()}
@@ -150,8 +150,14 @@ function Stop-OverlayPendingStarts([string]$Root) {
  }
 }
 function Copy-OverlayProgramFile([string]$Source,[string]$Target) {
+ # Upgrading one component must not replace an identical mapped executable or DLL.
+ if([IO.File]::Exists($Target) -and (Get-Item -LiteralPath $Source).Length -eq (Get-Item -LiteralPath $Target).Length){
+  if((Get-FileHash -LiteralPath $Source).Hash -eq (Get-FileHash -LiteralPath $Target).Hash){return}
+ }
  $temp=$Target+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
- try{Copy-Item -LiteralPath $Source -Destination $temp;if([IO.File]::Exists($Target)){[IO.File]::Replace($temp,$Target,[NullString]::Value)}else{[IO.File]::Move($temp,$Target)}}finally{if([IO.File]::Exists($temp)){[IO.File]::Delete($temp)}}
+ try{Copy-Item -LiteralPath $Source -Destination $temp;if([IO.File]::Exists($Target)){[IO.File]::Replace($temp,$Target,[NullString]::Value)}else{[IO.File]::Move($temp,$Target)}}
+ catch{throw ('Could not replace program file '+$Target+': '+$_.Exception.Message)}
+ finally{if([IO.File]::Exists($temp)){[IO.File]::Delete($temp)}}
 }
 
 function Test-OverlayShortcut($Link,[string]$Root) {

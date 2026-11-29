@@ -2,8 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 // Wire-layout decoder only. Packet format/version identify the documented
@@ -217,6 +223,38 @@ sealed class HorizonPacketStream {
  uint? activeTick,stopTick;
  long lastStopAt;
  string sender;
+ internal struct DatagramTiming {
+  public long receiveQpc,waitTicks,dispatchTicks;
+  public int queuedBytes,packetSize;
+  public uint? producerTick;
+  public bool accepted;
+ }
+ readonly DatagramTiming[] timings=new DatagramTiming[512];
+ readonly object timingGate=new object();
+ int timingIndex,timingCount;
+ uint receiverThread;
+ internal void RecordTiming(byte[] bytes,long waitStart,long receiveQpc,long endQpc,int queuedBytes,bool usable,uint threadId){
+  lock(timingGate){
+   receiverThread=threadId;
+   timings[timingIndex]=new DatagramTiming {receiveQpc=receiveQpc,waitTicks=receiveQpc-waitStart,
+    dispatchTicks=endQpc-receiveQpc,queuedBytes=queuedBytes,packetSize=bytes.Length,
+    producerTick=bytes.Length==PacketSize?(uint?)BitConverter.ToUInt32(bytes,4):null,accepted=usable};
+   timingIndex=(timingIndex+1)%timings.Length;
+   if(timingCount<timings.Length)timingCount++;
+  }
+ }
+ internal object ReadTiming(){
+  DatagramTiming[] records;uint tid;
+  lock(timingGate){
+   records=new DatagramTiming[timingCount];
+   int start=(timingIndex-timingCount+timings.Length)%timings.Length;
+   int first=Math.Min(timingCount,timings.Length-start);
+   Array.Copy(timings,start,records,0,first);
+   Array.Copy(timings,0,records,first,timingCount-first);
+   tid=receiverThread;
+  }
+  return new {port=Port,threadId=tid,qpcFrequency=Stopwatch.Frequency,records};
+ }
  static int TickDelta(uint next,uint last){return unchecked((int)(next-last));}
  static double? Float(byte[] bytes,int offset){
   double value=BitConverter.ToSingle(bytes,offset);
@@ -233,6 +271,7 @@ sealed class HorizonPacketStream {
   activeTick=null;stopTick=null;sender=null;
  }
  public void Clear(){lock(gate){ClearSession();}}
+ internal Tuple<int,long> StopMarker(){lock(gate){return stopTick.HasValue?Tuple.Create(unchecked((int)stopTick.Value),lastStopAt):null;}}
  public bool Ingest(byte[] bytes,long now,long receivedAt,string endpoint="local"){lock(gate){
   received++;
   if(bytes==null||bytes.Length!=PacketSize){rejected++;return false;}
@@ -283,21 +322,178 @@ sealed class HorizonPacketStream {
 static class NativeUdpTelemetry {
  static readonly MotionPacketStream stream=new MotionPacketStream();
  static readonly HorizonPacketStream horizon=new HorizonPacketStream();
+ static readonly HorizonUdpRelay directRelay=new HorizonUdpRelay();
+ static HorizonPacketStream forwardedHorizon;
+ static volatile HorizonPacketStream copiedHorizon;
+ static readonly object copySelection=new object();
+ static string recentCopyCar;
+ static uint recentCopyTick;
+ static long recentCopyAt=-1000;
+ static bool copyStopped;
+ static volatile Tuple<int,long> copyStop;
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out uint processId);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint processId);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageName(IntPtr process,uint flags,StringBuilder file,ref int size);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+ static volatile string forwardedError="Starting";
  // Null means the listener is open; the startup state is not yet listening.
  static volatile string listenerError="Starting";
  static volatile Tuple<string,long> lastListenerError;
- static long ClockMs(){return (long)(Stopwatch.GetTimestamp()*1000.0/Stopwatch.Frequency);}
- public static object Current(){var now=ClockMs();return stream.Current(now)??horizon.Current(now);}
+ [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+ public static object HorizonTiming(){
+  var relay=forwardedHorizon;
+  var copy=copiedHorizon;
+  return new {standard=horizon.ReadTiming(),forward=relay==null?null:relay.ReadTiming(),copy=copy==null?null:copy.ReadTiming()};
+ }
+ static void ObserveHorizon(HorizonPacketStream target,UdpClient udp,byte[] data,IPEndPoint sender,
+   long waitStart,long arrived,uint threadId){
+  int queued=-1;
+  try{queued=udp.Available;}catch(SocketException){}
+  bool accepted=target.Ingest(data,(long)(arrived*1000.0/Stopwatch.Frequency),
+   DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),sender.ToString());
+  target.RecordTiming(data,waitStart,arrived,Stopwatch.GetTimestamp(),queued,accepted,threadId);
+ }
+ internal static long ClockMs(){return (long)(Stopwatch.GetTimestamp()*1000.0/Stopwatch.Frequency);}
+ internal static void ConfigureHorizonRelay(bool enabled,int listenPort,int forwardPort){
+  var fallback=forwardedHorizon;
+  directRelay.Configure(enabled,listenPort,forwardPort,fallback==null?0:fallback.Port);
+ }
+ internal static object HorizonRelayState(){return directRelay.State(ClockMs());}
+ static Dictionary<string,object> SelectHorizon(long now){
+  var copy=copiedHorizon;
+  var direct=copy==null?null:copy.Current(now) as Dictionary<string,object>;
+  var relay=forwardedHorizon;
+  var fallback=((relay==null?null:relay.Current(now))??horizon.Current(now)) as Dictionary<string,object>;
+  lock(copySelection){
+   var stopped=copyStop;
+   if(stopped!=null&&stopped.Item2>=recentCopyAt){recentCopyAt=stopped.Item2;recentCopyTick=unchecked((uint)stopped.Item1);copyStopped=true;}
+   if(direct!=null){
+    recentCopyCar=(string)direct["carModel"];recentCopyTick=Convert.ToUInt32(direct["nativePacket"]);
+    recentCopyAt=now;copyStopped=false;return direct;
+   }
+   if(fallback!=null&&now-recentCopyAt<400&&Equals(fallback["carModel"],recentCopyCar)){
+    int delta=unchecked((int)(Convert.ToUInt32(fallback["nativePacket"])-recentCopyTick));
+    if(delta<0||copyStopped&&delta==0)return null;
+   }
+   return fallback;
+  }
+ }
+ public static object Current(){
+  long now=ClockMs();
+  return stream.Current(now)??directRelay.Choose(now,SelectHorizon(now));
+ }
  public static Dictionary<string,object> Diagnostics(out object health){
-  var error=listenerError;
-  var result=stream.Diagnostics(error,lastListenerError,out health);
-  bool horizonLive;
-  var horizonHealth=horizon.Diagnostics(ClockMs(),out horizonLive,error);
+  object f1Health;bool horizonLive;
+  var result=stream.Diagnostics(listenerError,lastListenerError,out f1Health);
+  long now=ClockMs();
+  var horizonHealth=horizon.Diagnostics(now,out horizonLive,listenerError);
   result["horizon"]=horizonHealth;
-  if(horizonLive&&stream.Current(ClockMs())==null)health=horizonHealth;
+  result["horizonRelay"]=directRelay.State(now,true);
+  bool f1Live=stream.Current(now)!=null;
+  health=horizonLive&&!f1Live?horizonHealth:f1Health;
+  var relay=forwardedHorizon;
+  if(relay!=null){
+   bool forwardedLive;
+   var relayHealth=relay.Diagnostics(now,out forwardedLive,forwardedError);
+   result["horizonForward"]=relayHealth;
+   if(forwardedLive&&!f1Live)health=relayHealth;
+  }
+  var copy=copiedHorizon;
+  if(copy!=null){
+   bool copyLive;
+   var copyHealth=copy.Diagnostics(now,out copyLive);
+   result["horizonCopy"]=copyHealth;
+   if(copyLive&&!f1Live)health=copyHealth;
+  }
   return result;
  }
- public static void Start(){new Thread(Listen){IsBackground=true,Name="read-only native UDP telemetry"}.Start();}
+ public static void Start(int horizonForwardPort=0){
+  new Thread(Listen){IsBackground=true,Name="read-only native UDP telemetry"}.Start();
+  new Thread(ListenCopy){IsBackground=true,Name="read-only FH6 loopback copy"}.Start();
+  if(horizonForwardPort<=0||horizonForwardPort==20778)return;
+  forwardedHorizon=new HorizonPacketStream(horizonForwardPort);
+  new Thread(ListenForward){IsBackground=true,Name="Horizon UDP forward receiver"}.Start();
+ }
+ static string CopyPipeName(){
+  using(var sha=System.Security.Cryptography.SHA256.Create()){
+   string root=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..")).TrimEnd(Path.DirectorySeparatorChar).ToUpperInvariant();
+   return "SimRacingOverlay-HorizonInput-"+BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(root)),0,12).Replace("-","");
+  }
+ }
+ static bool ExpectedCopy(NamedPipeServerStream pipe){
+  uint pid;
+  if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out pid))return false;
+  IntPtr process=OpenProcess(0x1000,false,pid);
+  if(process==IntPtr.Zero)return false;
+  try{
+   var actual=new StringBuilder(2048);int capacity=actual.Capacity;
+   return QueryFullProcessImageName(process,0,actual,ref capacity)&&
+    string.Equals(actual.ToString(),Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"SimRacingHorizonLocalCopy.exe"),StringComparison.OrdinalIgnoreCase);
+  }finally{CloseHandle(process);}
+ }
+ static bool ReadExactly(Stream source,byte[] buffer){
+  for(int offset=0;offset<buffer.Length;){
+   int count=source.Read(buffer,offset,buffer.Length-offset);
+   if(count==0)return false;
+   offset+=count;
+  }
+  return true;
+ }
+ static void ListenCopy(){
+  var access=new PipeSecurity();
+  using(var owner=WindowsIdentity.GetCurrent())access.SetAccessRule(new PipeAccessRule(owner.User,PipeAccessRights.FullControl,AccessControlType.Allow));
+  string name=CopyPipeName();
+  while(true){
+   try{
+    using(var pipe=new NamedPipeServerStream(name,PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.None,1024,0,access)){
+     pipe.WaitForConnection();
+     var header=new byte[2];
+     if(!ExpectedCopy(pipe)||!ReadExactly(pipe,header))continue;
+     int port=BitConverter.ToUInt16(header,0);
+     if(port==0)continue;
+     var target=new HorizonPacketStream(port,"loopback-copy");
+     copiedHorizon=target;
+     var frame=new byte[HorizonPacketStream.PacketSize];uint tid=GetCurrentThreadId();
+     while(true){
+      long waiting=Stopwatch.GetTimestamp();
+      if(!ReadExactly(pipe,frame))break;
+      long arrival=Stopwatch.GetTimestamp(),now=(long)(arrival*1000.0/Stopwatch.Frequency);
+      bool accepted=target.Ingest(frame,now,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),"local-copy");
+      var stopped=target.StopMarker();
+      if(stopped!=null)copyStop=stopped;
+      target.RecordTiming(frame,waiting,arrival,Stopwatch.GetTimestamp(),0,accepted,tid);
+     }
+    }
+   }catch(IOException){}catch(UnauthorizedAccessException){return;}
+   finally{copiedHorizon=null;}
+  }
+ }
+ static void ListenForward(){
+  var relay=forwardedHorizon;
+  int retryMs=1000;
+  while(true){
+   try{
+    using(var udp=new UdpClient()){
+     udp.Client.ExclusiveAddressUse=true;
+     udp.Client.Bind(new IPEndPoint(IPAddress.Loopback,relay.Port));
+     forwardedError=null;retryMs=1000;
+     var remote=new IPEndPoint(IPAddress.Any,0);uint threadId=GetCurrentThreadId();
+     while(true){
+      long waitStart=Stopwatch.GetTimestamp();
+      var data=udp.Receive(ref remote);
+      long arrived=Stopwatch.GetTimestamp();
+      if(IPAddress.IsLoopback(remote.Address))ObserveHorizon(relay,udp,data,remote,waitStart,arrived,threadId);
+     }
+    }
+   }catch(SocketException e){
+    forwardedError=e.SocketErrorCode==SocketError.AddressAlreadyInUse||e.SocketErrorCode==SocketError.AccessDenied?"port-in-use":"udp-socket-error";
+    relay.Clear();
+    Thread.Sleep(retryMs);
+    retryMs=Math.Min(retryMs*2,4000);
+   }
+  }
+ }
  static void Listen(){
   while(true){
    try{
@@ -305,13 +501,14 @@ static class NativeUdpTelemetry {
      udp.Client.ExclusiveAddressUse=true;
      udp.Client.Bind(new IPEndPoint(IPAddress.Loopback,20778));
      listenerError=null;
-     var remote=new IPEndPoint(IPAddress.Any,0);
+     var remote=new IPEndPoint(IPAddress.Any,0);uint threadId=GetCurrentThreadId();
      while(true){
+      long waitStart=Stopwatch.GetTimestamp();
       var data=udp.Receive(ref remote);
+      long arrived=Stopwatch.GetTimestamp();
       if(!IPAddress.IsLoopback(remote.Address))continue;
-      long now=ClockMs(),receivedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-      if(data.Length==HorizonPacketStream.PacketSize)horizon.Ingest(data,now,receivedAt,remote.ToString());
-      else stream.Ingest(data,now,receivedAt);
+      if(data.Length==HorizonPacketStream.PacketSize)ObserveHorizon(horizon,udp,data,remote,waitStart,arrived,threadId);
+      else stream.Ingest(data,(long)(arrived*1000.0/Stopwatch.Frequency),DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
      }
     }
    }catch(SocketException e){

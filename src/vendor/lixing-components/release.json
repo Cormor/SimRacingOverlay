@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "version": "0.3.0",
+  "revision": null,
+  "source": "LixingComponents/web working-tree snapshot",
+  "baseRevision": "bb8872c6e6266a211be87ae0b0d038739a2f4e7d",
+  "definitionSHA256": "a6a560493b0908974a7ffeba615f1c26c3ddf3c17c7b9a5e129ba88573f42b2e",
+  "files": {
+    "NOTICE.txt": "2449c0865c19bc849066e0f89220b2f8ddb37882e751ae0cd84152c25c46f302",
+    "components.css": "3c5c3dd0eacce1743dddcd3b83b58cfbbc5ffb6f70974c514813048aa5fa403f",
+    "components.js": "aa59cb4b3178d91a08a7c1ea88282545934f3c7bfa0ea51cac5af50d85e39d66",
+    "motion.js": "615266fe9377714ff05937c9ec51ffa9eed9ffd39c8361896fb413e99c548f5f",
+    "tokens.css": "eec8bd15d6c790c043bd2fe299b6fe9393f5fca0ee0f7a775029418e2428e3bb"
+  }
+}

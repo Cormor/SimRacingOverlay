@@ -7,8 +7,8 @@
   for(const strict of [false,true])R.register('algorithm',{
    id:strict?'pedal.force-response':'pedal.observed-response',version:'1.0.0',contract,
    label:strict?'仅轮胎力响应':'轮胎响应观察',
-   description:strict?'仅在可比较轮胎力响应出现变化时提示，持续严重滑移单独不提示。':'观察可比较的轮胎力与滑移变化；持续严重滑移可单独提示。',
-   requires:['telemetry.longitudinal-force','telemetry.slip-ratio'],provides:[...provides,'force-response',...(strict?[]:['sustained-slip-symptom'])],
+   description:strict?'仅在可比较轮胎力响应出现变化时提示，持续严重滑移单独不提示。':'根据可比较的轮胎力或车身纵向响应观察滑移变化。持续严重滑移可单独提示。',
+   requires:strict?['telemetry.longitudinal-force','telemetry.slip-ratio']:[],provides:[...provides,'force-response',...(strict?[]:['vehicle-response-estimate','sustained-slip-symptom'])],
    create:({component})=>{
     const observer=strict?new PedalTraction.Observer({severeSlip:false}):null;let signal=null,since=null;
     return {update:({state,unloaded,now,baseline})=>{
