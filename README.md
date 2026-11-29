@@ -4,7 +4,11 @@
 
 [下载最新 Windows Setup](https://github.com/Cormor/SimRacingOverlay/releases/latest) · [版本记录](CHANGELOG.md) · [安装说明](docs/INSTALL.md)
 
-Windows VR 用户可在 **显示与连接 → VR 叠加** 启用 OpenXR 或 SteamVR 输出，详见 [VR 叠加](docs/VR.md)。
+## 1.8.0 新功能
+
+- **VR 叠加**。在「显示与连接 → VR 叠加」选择 OpenXR 或 SteamVR，在头显中显示现有 HUD 布局。按所选 VR 运行时完成启用。 [接入与兼容范围](docs/VR.md)
+- **Forza Horizon 6**。在「显示与连接 → 游戏遥测」配置游戏直收、转发或管理员旁路采集。手柄转向在 HUD 上显示为左右各 90°，有效的实体方向盘转角优先。 [接入步骤与支持字段](docs/FH6-TELEMETRY.md)
+- **离线管理界面**。Windows 安装包自带砺行组件 0.3.0，管理窗口的选择器和进度控件可离线使用。 [安装说明](docs/INSTALL.md)
 
 ## 安装与使用
 
