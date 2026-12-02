@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parents[1]
 archive=Path(sys.argv[1]); expected=sys.argv[2]
 rebuild_all='--rebuild-all' in sys.argv[3:]
 rebuild=rebuild_all or '--rebuild-native' in sys.argv[3:]
-compiled={'Bridge.cs','PhysicsTelemetry.cs','IRacingTelemetry.cs','TelemetryEventStream.cs','SimHubTelemetry.cs','NativeMotionTelemetry.cs','NativeUdpTelemetry.cs','TelemetrySourceSelection.cs','Launcher.cs','LifecyclePaths.cs','HudWindowLayer.cs'}
+compiled={'Bridge.cs','PhysicsTelemetry.cs','IRacingTelemetry.cs','TelemetryEventStream.cs','SimHubTelemetry.cs','NativeMotionTelemetry.cs','NativeUdpTelemetry.cs','HorizonGameEndpoint.cs','HorizonUdpRelay.cs','HorizonLocalCopy.cs','TelemetrySourceSelection.cs','Launcher.cs','LifecyclePaths.cs','HudWindowLayer.cs','ElectronRebrand.cs'}
 reused={'SimHubPlugin.cs','led_tap.py','led_decoder.py','led-tap.js'}
 if hashlib.file_digest(archive.open('rb'),'sha256').hexdigest()!=expected:
     raise SystemExit('Base release SHA256 mismatch')

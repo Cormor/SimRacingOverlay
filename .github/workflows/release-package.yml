@@ -79,6 +79,7 @@ jobs:
           node src/verify_algorithm_baseline.js
           if ($LASTEXITCODE -ne 0) { throw "Node check failed: src/verify_algorithm_baseline.js" }
           ./tools/test-telemetry.ps1
+          ./tools/test-electron-branding.ps1
       - name: Package sources and runtime
         run: python tools/package.py
       - name: Build Windows setup executable

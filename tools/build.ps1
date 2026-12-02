@@ -19,7 +19,7 @@ if($SimHubPath){
  if($LASTEXITCODE -ne 0){throw 'SimHub plugin compilation failed.'}
 }
 
-$sourceNames=@('Bridge','PhysicsTelemetry','IRacingTelemetry','TelemetryEventStream','SimHubTelemetry','NativeMotionTelemetry','NativeUdpTelemetry','HorizonGameEndpoint','HorizonUdpRelay','TelemetrySourceSelection','HorizonLocalCopy','Launcher','LifecyclePaths','HudWindowLayer')
+$sourceNames=@('Bridge','PhysicsTelemetry','IRacingTelemetry','TelemetryEventStream','SimHubTelemetry','NativeMotionTelemetry','NativeUdpTelemetry','HorizonGameEndpoint','HorizonUdpRelay','TelemetrySourceSelection','HorizonLocalCopy','Launcher','LifecyclePaths','HudWindowLayer','ElectronRebrand')
 $sourceHashes=[ordered]@{};foreach($name in $sourceNames){$sourceHashes['src/'+$name+'.cs']=(Get-FileHash (Join-Path $root ('src/'+$name+'.cs')) -Algorithm SHA256).Hash.ToLowerInvariant()}
 $sourceHashes['assets/app.ico']=(Get-FileHash (Join-Path $root 'assets/app.ico') -Algorithm SHA256).Hash.ToLowerInvariant()
 $binaryHashes=[ordered]@{};foreach($name in @('SimRacingBridge.exe','SimRacingHorizonLocalCopy.exe','SimRacingLauncher.exe','OverlayLifecycle.dll','SimRacingHudLayer.exe')){$binaryHashes['runtime/'+$name]=(Get-FileHash (Join-Path $OutputPath $name) -Algorithm SHA256).Hash.ToLowerInvariant()}
@@ -39,6 +39,14 @@ foreach($name in @('Layer.cpp','Host.cpp','Frame.h','Pose.h','SimRacingOpenXR.js
 }
 foreach($name in @('SimRacingOpenXR.dll','SimRacingOpenXR.json','SimRacingVrHost.exe','openvr_api.dll','openvr-LICENSE.txt','openxr-LICENSE.txt')){
  $binaryHashes['runtime/'+$name]=(Get-FileHash (Join-Path $OutputPath $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+$defaultRuntime=[IO.Path]::GetFullPath((Join-Path $root 'runtime')).TrimEnd('\')
+$resolvedOutput=[IO.Path]::GetFullPath($OutputPath).TrimEnd('\')
+$electronDir=Join-Path $OutputPath 'electron'
+if(Test-Path -LiteralPath $electronDir){
+ & (Join-Path $PSScriptRoot 'rebrand-electron.ps1') -RuntimeDir $electronDir | Out-Null
+}elseif($resolvedOutput -ieq $defaultRuntime -and (Test-Path -LiteralPath (Join-Path $root 'runtime\electron'))){
+ & (Join-Path $PSScriptRoot 'rebrand-electron.ps1') -RuntimeDir (Join-Path $root 'runtime\electron') | Out-Null
 }
 $receipt=@{sources=$sourceHashes;binaries=$binaryHashes;platform='x86 bridge / anycpu launcher'} | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $OutputPath 'native-build.json'),$receipt,[Text.UTF8Encoding]::new($false))

@@ -17,7 +17,12 @@ try {
   $source=Join-Path $work 'input';[IO.Compression.ZipFile]::ExtractToDirectory($Payload,$source)
   if(!(Test-Path -LiteralPath (Join-Path $source 'VERSION'))){$folders=@(Get-ChildItem -LiteralPath $source -Directory);if($folders.Count -eq 1){$source=$folders[0].FullName}}
  }
- if(!(Test-Path -LiteralPath (Join-Path $source 'VERSION')) -or !(Test-Path -LiteralPath (Join-Path $source 'runtime\OverlayLifecycle.dll'))){throw 'Payload root must contain VERSION and a complete runtime including OverlayLifecycle.dll.'}
+ if(!(Test-Path -LiteralPath (Join-Path $source 'VERSION')) -or !(Test-Path -LiteralPath (Join-Path $source 'runtime\OverlayLifecycle.dll')) -or !(Test-Path -LiteralPath (Join-Path $source 'runtime\electron\SimRacingOverlay.exe'))){throw 'Payload root must contain VERSION and a complete branded runtime including OverlayLifecycle.dll and runtime\electron\SimRacingOverlay.exe.'}
+ if((Test-Path -LiteralPath (Join-Path $source 'runtime\electron\electron.exe')) -or (Test-Path -LiteralPath (Join-Path $source 'runtime\electron\electron_wer.dll'))){throw 'Payload must not contain unbranded runtime\electron\electron.exe or electron_wer.dll.'}
+ $expectedVersion=(Get-Content -Encoding UTF8 -LiteralPath (Join-Path $source 'VERSION') -Raw).Trim()
+ $expectedCompany=([char]0x783A)+([char]0x884C)
+ $electronInfo=(Get-Item -LiteralPath (Join-Path $source 'runtime\electron\SimRacingOverlay.exe')).VersionInfo
+ if($electronInfo.ProductName -ne 'SimRacingOverlay' -or $electronInfo.FileDescription -ne 'SimRacingOverlay' -or $electronInfo.OriginalFilename -ine 'SimRacingOverlay.exe' -or $electronInfo.InternalName -ne 'SimRacingOverlay' -or $electronInfo.CompanyName -ne $expectedCompany -or $electronInfo.FileVersion -ne $expectedVersion){throw ('Branded Electron PE version info invalid: ProductName='+$electronInfo.ProductName+' FileDescription='+$electronInfo.FileDescription+' OriginalFilename='+$electronInfo.OriginalFilename+' InternalName='+$electronInfo.InternalName+' FileVersion='+$electronInfo.FileVersion)}
  function Copy-PlainFolder([string]$From,[string]$To){
   if((Get-Item -LiteralPath $From -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Payload must contain real files, not directory links: $From"}
   New-Item -ItemType Directory -Force -Path $To|Out-Null

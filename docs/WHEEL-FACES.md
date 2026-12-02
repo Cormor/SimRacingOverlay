@@ -47,7 +47,7 @@ node src/verify_algorithm_baseline.js
 Windows Electron 场景验证使用合成输入与隔离缓存，不启动桥接或访问设备：
 
 ```text
-runtime\electron\electron.exe src\test_wheel_faces_renderer.cjs <应用根目录> <profile.json绝对路径> <证据输出目录>
+runtime\electron\SimRacingOverlay.exe src\test_wheel_faces_renderer.cjs <应用根目录> <profile.json绝对路径> <证据输出目录>
 ```
 
 验收覆盖下载失败与重试、校验后切换、录入和映射隔离、9 段灯、无屏自动模式、独立仪表定位与显隐、撤销、OBS 页面恢复和离线缓存。状态交错还需验证迟到的布局正文、图片解码、首次清单及取消拖动，防止旧结果覆盖新选择。回归测试默认只读当前仓库；只有明确对照两仓时才设置 `OVERLAY_TEST_PAIRED=1`。

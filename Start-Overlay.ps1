@@ -29,7 +29,7 @@ try {
  if(!$NoDesktop) {
   $desktop=@(Get-OverlayProcesses $root 'desktop')
   if($desktop.Count){$desktopId=[int]$desktop[0].ProcessId}else{
-   $process=Start-Process -FilePath (Join-Path $root 'runtime\electron\electron.exe') -ArgumentList @('"'+(Join-Path $root 'desktop-main.js')+'"') -WorkingDirectory $root -PassThru
+   $process=Start-Process -FilePath (Join-Path $root 'runtime\electron\SimRacingOverlay.exe') -ArgumentList @('"'+(Join-Path $root 'desktop-main.js')+'"') -WorkingDirectory $root -PassThru
    try{$desktopId=$process.Id}finally{$process.Dispose()}
   }
   $desktopControl=Wait-OverlayDesktop $root $desktopId

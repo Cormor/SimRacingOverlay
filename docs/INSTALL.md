@@ -4,9 +4,9 @@
 
 日常使用开始菜单和托盘。重复的 `Start.cmd`、`Setup.ps1` 手动入口已移除；升级会删除本安装旧清单已登记的这两个文件。`Start-Overlay.ps1`、`Stop-Overlay.ps1` 是启动器及集成的内部依赖，继续保留。
 
-安装器完全离线，内嵌程序文件、Electron 运行环境和卸载器。它在当前用户的 Windows“已安装的应用”中登记 SimRacingOverlay，版本沿用包内 `VERSION`。安装器不修改 OBS 场景、SimHub 插件或第三方设置，也不新增开机启动；已有属于本应用的开机启动项会保留并指向安装目录。
+安装器完全离线，内嵌程序文件、已品牌化的 Electron 运行环境（可执行文件与系统进程名为 `SimRacingOverlay.exe`，嵌入应用版本信息与图标）和卸载器。它在当前用户的 Windows“已安装的应用”中登记 SimRacingOverlay，版本沿用包内 `VERSION`。安装器不修改 OBS 场景、SimHub 插件或第三方设置，也不新增开机启动；已有属于本应用的开机启动项会保留并指向安装目录。
 
-安装或升级先通过应用自身的退出协议保存并关闭桌面叠加层，再停止本应用的桥接、观察器与启动监视器。若桌面仍需用户处理未完成编辑，安装会显示实际错误并停止。
+安装或升级先通过应用自身的退出协议保存并关闭桌面叠加层（兼容识别旧版 `runtime/electron/electron.exe` 与新版 `runtime/electron/SimRacingOverlay.exe`），再停止本应用的桥接、观察器与启动监视器。覆盖升级完成后自动清理旧安装中已被替代的 `runtime/electron/electron.exe`（及配套 `electron_wer.dll`）残留。若桌面仍需用户处理未完成编辑，安装会显示实际错误并停止。
 
 ### 游戏运行时更新 OpenXR 层
 
