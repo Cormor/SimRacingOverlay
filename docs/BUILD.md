@@ -3,7 +3,7 @@
 需要 Windows 10 / 11 x64、.NET Framework 4.8（系统组件）、PowerShell 5.1、Python（构建可选灯色观察器时）、已安装的 SimHub SDK。
 
 1. 将 SharpDX 4.2.0 的 `SharpDX.dll`、`SharpDX.DirectInput.dll` 放入 `runtime`。
-2. 从 Electron 官方发布页下载 `electron-v44.9.0-win32-x64.zip`，用同一发布页的 SHASUMS256.txt 核对，解压到 `runtime/electron`，保留 LICENSE 和 LICENSES.chromium.html。
+2. 从 Electron 官方发布页下载 `electron-v44.9.0-win32-x64.zip`，用同一发布页的 SHASUMS256.txt 核对，解压到 `runtime/electron`，保留 LICENSE 和 LICENSES.chromium.html。执行步骤 3 的 `tools/build.ps1`（或单独运行 `tools/rebrand-electron.ps1`）会自动将 `runtime/electron/electron.exe` 品牌化为 `runtime/electron/SimRacingOverlay.exe`（存在 `electron_wer.dll` 时联动重命名为 `SimRacingOverlay_wer.dll`），写入 PE 版本信息（`FileDescription`/`ProductName` 为 `SimRacingOverlay`、`CompanyName` 为 `砺行`、版本号取自 `VERSION`）并嵌入 `assets/app.ico` 图标；打包脚本与安装构建器会在产物阶段校验不再包含默认 `electron.exe` 且 PE 描述非 `Electron`。
 3. 安装步骤4中的观察器构建依赖后，从当前源码构建桥接、启动器、插件和观察器（不需要观察器时可省略 -BuildObserver）：
 
 ```powershell
@@ -35,7 +35,7 @@ python -m PyInstaller --clean --onefile --noconsole --name MozaLedObserver --dis
 在仓库根目录使用包内 Electron 执行：
 
 ```powershell
-.\runtime\electron\electron.exe .\tools\render-readme.cjs
+.\runtime\electron\SimRacingOverlay.exe .\tools\render-readme.cjs
 ```
 
 生成器在隐藏的离屏窗口中加载实际界面，注入固定随机种子的模拟数值，再由 `OffscreenCanvas.convertToBlob` 导出 `docs/images/overview.png`、`states.png` 和 `flags.png`，不调用截图接口。状态分别触发，展示用数据组合了不同数据源支持的能力；不会连接设备、实时桥接或修改用户布局。生成记录保存在被 Git 忽略的 `build/readme-render`。
@@ -62,7 +62,7 @@ python -m PyInstaller --clean --onefile --noconsole --name MozaLedObserver --dis
 编辑 `assets/app-icon.svg` 后，用本项目已配置的 Electron 运行 `tools/build-app-icon.cjs`，生成包含 16 至 256 像素各档的 `assets/app.ico`。Windows 启动器、安装器和卸载器编译入这份 ICO，任务栏与开始菜单也直接引用它。浏览器图标与管理窗口标题栏读 SVG。
 
 ```powershell
-.\runtime\electron\electron.exe .\tools\build-app-icon.cjs
+.\runtime\electron\SimRacingOverlay.exe .\tools\build-app-icon.cjs
 ```
 
 图标更新随源码中的 SVG 和 ICO 一起交付。重新构建启动器及安装包后，从正式入口核对管理窗口、任务栏和开始菜单显示一致。

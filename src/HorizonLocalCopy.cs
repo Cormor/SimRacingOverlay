@@ -152,7 +152,7 @@ static class HorizonLocalCopy {
   using(var host=Process.GetProcessById(pid))
   using(var pipe=new NamedPipeClientStream(".",ControlPipeName(pid,nonce),PipeDirection.InOut,PipeOptions.None,TokenImpersonationLevel.Identification))
   using(var game=new HorizonGameEndpoint()){
-   string electron=Path.Combine(Runtime,"electron","electron.exe");
+   string electron=Path.Combine(Runtime,"electron","SimRacingOverlay.exe");
    if(!BridgeMatches(host,electron))return 2;
    pipe.Connect(1200);
    uint controlPid;

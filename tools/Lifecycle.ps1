@@ -19,21 +19,25 @@ function Enter-OverlayLock {
 }
 function Exit-OverlayLock($Mutex) {if($Mutex){try{$Mutex.ReleaseMutex()}finally{$Mutex.Dispose()}}}
 function Get-OverlayProcesses([string]$Root,[string]$Kind) {
- $relative=switch($Kind){'bridge'{'runtime\SimRacingBridge.exe'}'desktop'{'runtime\electron\electron.exe'}'observer'{'runtime\MozaLedObserver.exe'}'vrhost'{'runtime\SimRacingVrHost.exe'}'watcher'{'runtime\SimRacingLauncher.exe'}default{throw 'Unknown overlay process kind.'}}
- $exe=Join-Path $Root $relative;$name=[IO.Path]::GetFileName($exe)
- foreach($item in @([OverlayLifecyclePaths]::Processes($exe,($Kind -in @('desktop','watcher'))))) {
-  if(!$item.ExecutablePath){continue}
-  try {
-   if(![OverlayLifecyclePaths]::Same($item.ExecutablePath,$exe)){continue}
-   if($Kind -eq 'desktop' -and ![OverlayLifecyclePaths]::HasScript($item.CommandLine,(Join-Path $Root 'desktop-main.js'))){continue}
-   if($Kind -eq 'watcher' -and ![OverlayLifecyclePaths]::Same([OverlayLifecyclePaths]::LauncherRoot($item.CommandLine),$Root)){continue}
-   $item
-  } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }
+ $relatives=switch($Kind){'bridge'{@('runtime\SimRacingBridge.exe')}'desktop'{@('runtime\electron\SimRacingOverlay.exe','runtime\electron\electron.exe')}'observer'{@('runtime\MozaLedObserver.exe')}'vrhost'{@('runtime\SimRacingVrHost.exe')}'watcher'{@('runtime\SimRacingLauncher.exe')}default{throw 'Unknown overlay process kind.'}}
+ $seen=@{}
+ foreach($relative in $relatives){
+  $exe=Join-Path $Root $relative
+  foreach($item in @([OverlayLifecyclePaths]::Processes($exe,($Kind -in @('desktop','watcher'))))) {
+   if(!$item.ExecutablePath -or $seen.ContainsKey($item.ProcessId)){continue}
+   try {
+    if(![OverlayLifecyclePaths]::Same($item.ExecutablePath,$exe)){continue}
+    if($Kind -eq 'desktop' -and ![OverlayLifecyclePaths]::HasScript($item.CommandLine,(Join-Path $Root 'desktop-main.js'))){continue}
+    if($Kind -eq 'watcher' -and ![OverlayLifecyclePaths]::Same([OverlayLifecyclePaths]::LauncherRoot($item.CommandLine),$Root)){continue}
+    $seen[$item.ProcessId]=$true
+    $item
+   } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }
+  }
  }
 }
 function Initialize-OverlayProfile([string]$ProgramRoot,[string[]]$LegacyRoots) {
  $start=[Diagnostics.ProcessStartInfo]::new()
- $start.FileName=Join-Path $ProgramRoot 'runtime\electron\electron.exe'
+ $start.FileName=Join-Path $ProgramRoot 'runtime\electron\SimRacingOverlay.exe'
  $script=Join-Path $ProgramRoot 'desktop-config.cjs'
  $arguments=@($script,$ProgramRoot)+@($LegacyRoots)
  $start.Arguments=($arguments|ForEach-Object {'"'+[IO.Path]::GetFullPath($_).TrimEnd('\')+'"'}) -join ' '

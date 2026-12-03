@@ -22,7 +22,8 @@ function Assert-PlainTree([string]$Path) {
   if($entry.PSIsContainer){Assert-PlainTree $entry.FullName}
  }
 }
-if(!(Test-Path -LiteralPath (Join-Path $Payload 'runtime\SimRacingLauncher.exe')) -or !(Test-Path -LiteralPath (Join-Path $Payload 'runtime\OverlayLifecycle.dll'))){throw 'Payload must be an extracted application folder with its complete runtime.'}
+if(!(Test-Path -LiteralPath (Join-Path $Payload 'runtime\SimRacingLauncher.exe')) -or !(Test-Path -LiteralPath (Join-Path $Payload 'runtime\OverlayLifecycle.dll')) -or !(Test-Path -LiteralPath (Join-Path $Payload 'runtime\electron\SimRacingOverlay.exe'))){throw 'Payload must be an extracted application folder with its complete runtime.'}
+if(Test-Path -LiteralPath (Join-Path $Payload 'runtime\electron\electron.exe')){throw 'Payload must not contain unbranded runtime\electron\electron.exe.'}
 Assert-PlainTree $Payload
 if($InstallPath -ieq $Payload -or $Payload.StartsWith($InstallPath+'\',[StringComparison]::OrdinalIgnoreCase) -or $InstallPath.StartsWith($Payload+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Payload and installation must be separate directories.'}
  . (Join-Path $Payload 'tools\Lifecycle.ps1')
@@ -86,7 +87,23 @@ try {
  # and its Start/Stop-Overlay.ps1 dependencies remain the runtime entry chain.
  foreach($relative in @('Start.cmd','Setup.ps1')){
   if($identity -and @($identity.files) -icontains $relative -and !(Test-Path -LiteralPath (Join-Path $Payload $relative))){
-   [IO.File]::Delete((Join-Path $InstallPath $relative))
+   $obsolete=Join-Path $InstallPath $relative
+   if(Test-Path -LiteralPath $obsolete){[IO.File]::Delete($obsolete)}
+  }
+ }
+ foreach($relative in @('runtime\electron\electron.exe','runtime\electron\electron_wer.dll')){
+  if(!(Test-Path -LiteralPath (Join-Path $Payload $relative))){
+   $obsolete=Join-Path $InstallPath $relative
+   if(Test-Path -LiteralPath $obsolete){
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    while($true){
+     try{[IO.File]::Delete($obsolete);break}
+     catch{
+      if($deadline.Elapsed.TotalSeconds -ge 3){throw}
+      Start-Sleep -Milliseconds 150
+     }
+    }
+   }
   }
  }
  $version=(Get-Content -Encoding UTF8 -LiteralPath (Join-Path $InstallPath 'VERSION') -Raw).Trim()

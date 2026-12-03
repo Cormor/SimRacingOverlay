@@ -2,6 +2,7 @@
 """Stage the Windows application without development material or user state."""
 import argparse,hashlib,json,shutil
 from pathlib import Path
+from verify_electron_branding import verify_electron_runtime
 p=argparse.ArgumentParser()
 p.add_argument('--output',type=Path,required=True)
 p.add_argument('--native',type=Path,required=True)
@@ -34,7 +35,9 @@ for name in ('SimRacingBridge.exe','SimRacingHorizonLocalCopy.exe','SimRacingLau
  copy(a.native/name,Path('runtime')/name)
 for name in ('SimRacingOverlay.SimHub.dll','MozaLedObserver.exe','SharpDX.dll','SharpDX.DirectInput.dll'):
  copy(root/'runtime'/name,Path('runtime')/name)
+verify_electron_runtime(root/'runtime/electron',(root/'VERSION').read_text(encoding='utf-8').strip())
 shutil.copytree(root/'runtime/electron',out/'runtime/electron')
+verify_electron_runtime(out/'runtime/electron',(root/'VERSION').read_text(encoding='utf-8').strip())
 for name in ('INSTALL.md','VR.md','FH6-TELEMETRY.md','UPDATES.md','COMPONENT-PLUGINS.md','COMPONENT-EXPERIENCE.md','COMPONENT-ACCESSIBILITY.md','SUPPORT-DEVELOPMENT.md'):
  if (root/'docs'/name).exists():copy(root/'docs'/name,Path('docs')/name)
 # A ready-to-import current baseline is shipped as an editable compatibility example.

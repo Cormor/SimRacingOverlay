@@ -128,7 +128,7 @@ class Launcher {
      if(File.Exists(Runtime("lifecycle-state.json"))) {
       var state=Read(Runtime("lifecycle-state.json"));
       if(Text(state,"state")=="running"&&OverlayLifecyclePaths.Same(Text(state,"root"),root)) {
-       bridge=Attach(bridge,Number(state,"bridgePid"),"runtime\\SimRacingBridge.exe");desktop=Attach(desktop,Number(state,"desktopPid"),"runtime\\electron\\electron.exe",true);
+       bridge=Attach(bridge,Number(state,"bridgePid"),"runtime\\SimRacingBridge.exe");desktop=Attach(desktop,Number(state,"desktopPid"),"runtime\\electron\\SimRacingOverlay.exe",true);
       }
      }
      bool healthy=bridge!=null&&!bridge.HasExited&&desktop!=null&&!desktop.HasExited;

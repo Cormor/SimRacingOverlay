@@ -3,6 +3,7 @@
 from pathlib import Path
 import hashlib,json,shutil,zipfile
 from privacy_scan import inspect_file
+from verify_electron_branding import verify_electron_runtime
 ROOT=Path(__file__).resolve().parents[1]
 version=(ROOT/'VERSION').read_text().strip()
 DIST=ROOT/'dist';DIST.mkdir(exist_ok=True)
@@ -21,7 +22,7 @@ for folder in ('src','assets','defaults','tools','tests','docs','licenses','desi
 source=sorted(set(p for p in source if '__pycache__' not in p.parts and p.suffix!='.pyc' and 'wheel-packs' not in p.relative_to(ROOT).parts and 'modules' not in p.relative_to(ROOT).parts and 'components' not in p.relative_to(ROOT).parts and p.relative_to(ROOT).as_posix() not in local_documents))
 # Rebuilt native files must be bound to the exact source in this package.
 receipt=json.loads((ROOT/'runtime/native-build.json').read_text(encoding='utf-8-sig'))
-required_sources={'assets/app.ico','src/HorizonLocalCopy.cs','src/HudWindowLayer.cs','src/SimHubPlugin.cs','src/led_tap.py','src/led_decoder.py','src/led-tap.js','src/vr/Layer.cpp','src/vr/Host.cpp','src/vr/Frame.h','src/vr/Pose.h','src/vr/SimRacingOpenXR.json'}
+required_sources={'assets/app.ico','src/ElectronRebrand.cs','src/HorizonLocalCopy.cs','src/HudWindowLayer.cs','src/SimHubPlugin.cs','src/led_tap.py','src/led_decoder.py','src/led-tap.js','src/vr/Layer.cpp','src/vr/Host.cpp','src/vr/Frame.h','src/vr/Pose.h','src/vr/SimRacingOpenXR.json'}
 required_binaries={'runtime/SimRacingHorizonLocalCopy.exe','runtime/SimRacingHudLayer.exe','runtime/SimRacingOverlay.SimHub.dll','runtime/MozaLedObserver.exe','runtime/SimRacingOpenXR.dll','runtime/SimRacingVrHost.exe','runtime/openvr_api.dll','runtime/SimRacingOpenXR.json','runtime/openvr-LICENSE.txt','runtime/openxr-LICENSE.txt'}
 if not required_sources.issubset(receipt['sources']) or not required_binaries.issubset(receipt['binaries']):
  raise RuntimeError('A complete release requires build.ps1 -SimHubPath <SDK> -BuildObserver before packaging.')
@@ -34,7 +35,9 @@ for p in source:
 for name in ('SimRacingBridge.exe','SimRacingHorizonLocalCopy.exe','SimRacingLauncher.exe','OverlayLifecycle.dll','SimRacingHudLayer.exe','SimRacingOverlay.SimHub.dll','MozaLedObserver.exe','SharpDX.dll','SharpDX.DirectInput.dll','SimRacingOpenXR.dll','SimRacingOpenXR.json','SimRacingVrHost.exe','openvr_api.dll','openvr-LICENSE.txt','openxr-LICENSE.txt','native-build.json'):
  p=ROOT/'runtime'/name
  inspect_file(p);target=stage/'runtime'/name;target.parent.mkdir(exist_ok=True);shutil.copyfile(p,target)
+verify_electron_runtime(ROOT/'runtime/electron',version)
 shutil.copytree(ROOT/'runtime/electron',stage/'runtime/electron')
+verify_electron_runtime(stage/'runtime/electron',version)
 manifest=[]
 for p in sorted(stage.rglob('*')):
  if p.is_file():manifest.append({'path':p.relative_to(stage).as_posix(),'sha256':hashlib.file_digest(p.open('rb'),'sha256').hexdigest()})

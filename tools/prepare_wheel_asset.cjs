@@ -1,5 +1,5 @@
 // Deterministic official-photo cutout. No generated or repainted product pixels.
-// Run: runtime\electron\electron.exe tools\prepare_wheel_asset.cjs <pack directory>
+// Run: runtime\electron\SimRacingOverlay.exe tools\prepare_wheel_asset.cjs <pack directory>
 const {app,BrowserWindow}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const directory=path.resolve(process.argv[2]||path.join(__dirname,'../wheel-packs/simagic-gt-pro-round'));
