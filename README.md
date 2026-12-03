@@ -4,6 +4,10 @@
 
 [下载最新 Windows Setup](https://github.com/Cormor/SimRacingOverlay/releases/latest) · [版本记录](CHANGELOG.md) · [安装说明](docs/INSTALL.md)
 
+## 1.8.1 更新
+
+- **独立应用进程名与图标**。桌面叠加层与管理窗口现以 `SimRacingOverlay.exe` 运行，并写入应用版本信息与专属图标，任务管理器不再显示默认 `electron.exe` / `Electron`。覆盖升级旧版时自动优雅关闭并清理旧 `electron.exe` 残留，保留全部共享配置与扩展。 [安装说明](docs/INSTALL.md)
+
 ## 1.8.0 新功能
 
 - **VR 叠加**。在「显示与连接 → VR 叠加」选择 OpenXR 或 SteamVR，在头显中显示现有 HUD 布局。按所选 VR 运行时完成启用。 [接入与兼容范围](docs/VR.md)

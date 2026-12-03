@@ -1,6 +1,6 @@
 # Windows 安装与复建
 
-正式入口是 [Releases](https://github.com/Cormor/SimRacingOverlay/releases) 已发布版本的 `SimRacingOverlay-版本号-Setup.exe`。本文命令以 1.8.0 安装包为例，公开附件以 Releases 为准。双击后选择安装目录并安装；默认位置为当前用户文档目录下的 `AI\Apps\SimRacingOverlay`，无需管理员权限。完成后在开始菜单打开 **SimRacingOverlay**，默认进入管理窗口。安装界面与启动入口均不显示控制台。
+正式入口是 [Releases](https://github.com/Cormor/SimRacingOverlay/releases) 已发布版本的 `SimRacingOverlay-版本号-Setup.exe`。本文命令以 1.8.1 安装包为例，公开附件以 Releases 为准。双击后选择安装目录并安装；默认位置为当前用户文档目录下的 `AI\Apps\SimRacingOverlay`，无需管理员权限。完成后在开始菜单打开 **SimRacingOverlay**，默认进入管理窗口。安装界面与启动入口均不显示控制台。
 
 日常使用开始菜单和托盘。重复的 `Start.cmd`、`Setup.ps1` 手动入口已移除；升级会删除本安装旧清单已登记的这两个文件。`Start-Overlay.ps1`、`Stop-Overlay.ps1` 是启动器及集成的内部依赖，继续保留。
 
@@ -40,11 +40,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\build-installer.
 ```powershell
 # 显示安装界面，预填安装路径和迁移来源。
 $installRoot = Join-Path $env:USERPROFILE 'Documents\AI\Apps\SimRacingOverlay'
-.\SimRacingOverlay-1.8.0-Setup.exe --root $installRoot `
+.\SimRacingOverlay-1.8.1-Setup.exe --root $installRoot `
   --migration-source 'C:\work\SimRacingOverlay'
 
 # 自动安装：调用者等待进程结束，退出码 0 表示完成，1 表示失败。
-$p = Start-Process .\SimRacingOverlay-1.8.0-Setup.exe -Wait -PassThru `
+$p = Start-Process .\SimRacingOverlay-1.8.1-Setup.exe -Wait -PassThru `
   -ArgumentList ('--quiet --root "' + $installRoot + '"') `
   -RedirectStandardError .\install-error.txt
 $p.ExitCode

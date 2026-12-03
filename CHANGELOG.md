@@ -2,6 +2,18 @@
 
 日期为源码变更记录日期；本记录不代表每个版本都曾单独发布安装包。
 
+## 1.8.1
+
+### Feature · 新功能
+
+- 桌面宿主 Electron 运行时改为应用自身可执行文件名与进程名 `SimRacingOverlay.exe`，并在构建阶段自动写入应用专属 PE 版本信息（`FileDescription`、`ProductName`、`CompanyName` 与版本号）及应用图标，使任务管理器「进程」页与「详细信息」页均清晰标识为 SimRacingOverlay，不再显示默认的 `electron.exe` / `Electron`。
+- 打包与安装构建流程增加确定性校验，确保发布包与离线 Setup 仅包含已品牌化的 `SimRacingOverlay.exe`，不再带入默认的 `electron.exe` / `electron_wer.dll`。
+
+### Bugfix · 修复
+
+- 覆盖升级旧版本时，安装程序与生命周期脚本兼容识别并优雅关闭旧版 `runtime/electron/electron.exe`，升级完成后自动清理旧版 `electron.exe`（及存在时的 `electron_wer.dll`）残留，同时保留全部用户配置、布局、盘面与组件数据。
+- 同步更新启动器监视（`SimRacingLauncher.exe`）与 Forza Horizon 6 管理员旁路采集（`SimRacingHorizonLocalCopy.exe`）的桌面宿主进程校验路径至 `runtime/electron/SimRacingOverlay.exe`。
+
 ## 1.8.0
 
 ### Feature · 新功能
