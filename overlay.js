@@ -862,7 +862,7 @@ function queueScene(now=performance.now()){
  prepareScene(now);
  if(!qa&&typeof clearTimeout==='function'){
   clearTimeout(sceneTimer);
-  const idle=!demo&&now-lastInputAt>2000&&now-lastActivityAt>2000;
+  const idle=!demo&&now-lastInputAt>2000;
   sceneTimer=setTimeout(()=>{
    // No new telemetry: age displayed state without re-running the physical model.
    if(performance.now()-lastInputAt>400&&gBallModel)gBallView=gBallModel.age(performance.now());
