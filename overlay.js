@@ -122,6 +122,7 @@ function requestClock(epoch,now){
  const timeout=setTimeout(()=>controller.abort(),1000);
  fetch('/clock',{cache:'no-store',signal:controller.signal}).then(response=>{
   if(response.ok&&clockRequest===controller)acceptClock(response,start,performance.now(),revision);
+  return response.body?.cancel?.();
  }).catch(()=>{}).finally(()=>{clearTimeout(timeout);if(clockRequest===controller){clockRequest=null;clockRetryAt=performance.now()+500;}});
 }
 function publishedFrame(meta,receivedAt){
@@ -861,11 +862,12 @@ function queueScene(now=performance.now()){
  prepareScene(now);
  if(!qa&&typeof clearTimeout==='function'){
   clearTimeout(sceneTimer);
+  const idle=!demo&&now-lastInputAt>2000&&now-lastActivityAt>2000;
   sceneTimer=setTimeout(()=>{
    // No new telemetry: age displayed state without re-running the physical model.
    if(performance.now()-lastInputAt>400&&gBallModel)gBallView=gBallModel.age(performance.now());
    queueScene(performance.now());
-  },1000/30);
+  },idle?1000:1000/30);
  }
 }
 let lastInputAt=-Infinity;
