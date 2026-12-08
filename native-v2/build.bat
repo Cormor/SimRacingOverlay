@@ -21,7 +21,7 @@ rc /nologo /c 65001 /fo "%OUT%\resources.res" "%ROOT%\resources.rc"
 if errorlevel 1 exit /b 1
 
 echo === Step 3: Compile SimRacingOverlay.exe ===
-cl /nologo /std:c++20 /O1 /Os /GL /MD /EHsc /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX ^
+cl /nologo /std:c++20 /O1 /Os /GL /MT /EHsc /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR ^
    /I "%ROOT%" ^
    "%ROOT%\main.cpp" ^
    "%OUT%\resources.res" ^
