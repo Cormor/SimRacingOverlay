@@ -1,6 +1,12 @@
-# Windows 安装与复建
+# Windows 安装、交付形态与复建
 
-正式入口是 [Releases](https://github.com/Cormor/SimRacingOverlay/releases) 已发布版本的 `SimRacingOverlay-版本号-Setup.exe`。本文命令以 1.8.1 安装包为例，公开附件以 Releases 为准。双击后选择安装目录并安装；默认位置为当前用户文档目录下的 `AI\Apps\SimRacingOverlay`，无需管理员权限。完成后在开始菜单打开 **SimRacingOverlay**，默认进入管理窗口。安装界面与启动入口均不显示控制台。
+当前项目支持两种 Windows x64 交付形态，二者统一共用当前用户的 `%USERPROFILE%\.lixing\SimRacingOverlay` 配置目录：
+
+1. **传统离线 Setup 安装版（Electron）**：在 [Releases](https://github.com/Cormor/SimRacingOverlay/releases) 下载对应正式版本的 `SimRacingOverlay-<版本>-Setup.exe`（附带签名更新清单）。
+2. **原生 WebView2 单文件免安装版（`native-v2`）**：仓内 `native-v2\build.bat` 直接从最新源码编译出的独立 `SimRacingOverlay.exe`（含全量盘面与收款码约 2.67 MiB；去除盘面与收款码约 1.04 MiB，链接官方 `WebView2LoaderStatic.lib` 与系统 UCRT，免安装即开即用，内嵌 `SimRacingBridge.exe`、`SimRacingHorizonLocalCopy.exe`、`SimRacingOpenXR.dll` 及 `--vr-host` 模式）。
+   - **升级边界**：在正式 Release 补齐签名更新清单（`lixing-update-manifest.json` / `.sig`）及升级链路前，旧安装版的应用内更新器不会自动升级至单文件免安装版；如需切换，请先正常退出旧版后再运行新版，用户配置、布局、盘面与组件将自动沿用。
+
+以下为 Setup 安装版与命令行复建细则（以 1.8.1 安装包为例，公开附件以 Releases 为准）。双击 Setup 后选择安装目录并安装；默认位置为当前用户文档目录下的 `AI\Apps\SimRacingOverlay`，无需管理员权限。完成后在开始菜单打开 **SimRacingOverlay**，默认进入管理窗口。安装界面与启动入口均不显示控制台。
 
 日常使用开始菜单和托盘。重复的 `Start.cmd`、`Setup.ps1` 手动入口已移除；升级会删除本安装旧清单已登记的这两个文件。`Start-Overlay.ps1`、`Stop-Overlay.ps1` 是启动器及集成的内部依赖，继续保留。
 

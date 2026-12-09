@@ -15,7 +15,10 @@
    for(const key of ['requires','provides'])if(definition[key]!==undefined&&(!Array.isArray(definition[key])||definition[key].some(v=>typeof v!=='string')))throw Error('组件能力声明无效');
    if(definition.components!==undefined&&(!Array.isArray(definition.components)||definition.components.some(id=>typeof id!=='string')))throw Error('组件适用范围无效');
    if(definition.execution!==undefined&&!['host','worker'].includes(definition.execution))throw Error('组件计算阶段无效');
-   tables[kind].set(definition.id,Object.freeze({...definition,requires:Object.freeze([...(definition.requires||[])]),provides:Object.freeze([...(definition.provides||[])])}));
+   if(definition.params!==undefined){
+    if(!Array.isArray(definition.params)||definition.params.some(p=>!p||typeof p.id!=='string'||!/^[a-zA-Z][a-zA-Z0-9._-]{0,47}$/.test(p.id)||typeof p.label!=='string'||!p.label||!Number.isFinite(p.min)||!Number.isFinite(p.max)||p.max<=p.min||!Number.isFinite(p.step)||p.step<=0||!Number.isFinite(p.default)||p.default<p.min||p.default>p.max))throw Error('组件参数定义无效：'+definition.id);
+   }
+   tables[kind].set(definition.id,Object.freeze({...definition,requires:Object.freeze([...(definition.requires||[])]),provides:Object.freeze([...(definition.provides||[])]),...(definition.params?{params:Object.freeze(definition.params.map(p=>Object.freeze({...p})))}:{})}));
   }
   const get=(kind,id)=>tables[kind]?.get(id);
   function validateSelection(input={}){
@@ -31,11 +34,24 @@
      if(!definition||definition.contract!==component.contract||definition.components&&!definition.components.includes(component.id))return {ok:false,error:component.label+'的'+({algorithm:'算法',presentation:'样式',animation:'动画',theme:'配色'})[axis]+'不兼容'};
      if(axis!=='algorithm'&&definition.requires.some(cap=>!algorithm.provides.includes(cap)))return {ok:false,error:definition.label+'需要当前算法未提供的能力'};
     }
+    if(component.params?.length){
+     const rawParams=input[component.id]?.params;
+     if(rawParams!==undefined&&(!rawParams||typeof rawParams!=='object'||Array.isArray(rawParams)))return {ok:false,error:component.label+'的参数格式无效'};
+     const normalized={};
+     for(const p of component.params){
+      const raw=rawParams?.[p.id];
+      const val=raw===undefined?p.default:raw;
+      if(typeof val!=='number'||!Number.isFinite(val)||val<p.min-1e-9||val>p.max+1e-9)return {ok:false,error:component.label+'的'+p.label+'超出允许范围'};
+      const digits=Number.isInteger(p.precision)?p.precision:2;
+      normalized[p.id]=Number(Math.max(p.min,Math.min(p.max,val)).toFixed(digits));
+     }
+     selected.params=normalized;
+    }
     selection[component.id]=selected;
    }
    return {ok:true,selection};
   }
-  const metadata=d=>({id:d.id,label:d.label,description:d.description||'',version:d.version,contract:d.contract,requires:[...d.requires],provides:[...d.provides],fixed:d.fixed===true,deprecated:d.deprecated===true,replacement:d.replacement||null,execution:d.execution||'worker',family:d.family||null,type:d.type||null,capabilityNote:d.capabilityNote||'',components:d.components||null});
+  const metadata=d=>({id:d.id,label:d.label,description:d.description||'',summary:d.summary||d.description||'',detail:d.detail||'',version:d.version,contract:d.contract,requires:[...d.requires],provides:[...d.provides],fixed:d.fixed===true,deprecated:d.deprecated===true,replacement:d.replacement||null,execution:d.execution||'worker',family:d.family||null,type:d.type||null,capabilityNote:d.capabilityNote||'',components:d.components||null,...(d.params?{params:d.params.map(p=>({...p}))}:{})});
   function catalog(input={}){
    const checked=validateSelection(input),selection=checked.ok?checked.selection:validateSelection({}).selection;
    return {schema:1,selection,error:checked.ok?null:checked.error,components:[...tables.component.values()].map(c=>({...metadata(c),selection:selection[c.id],assistances:assistances.map(a=>({...a})),...Object.fromEntries(axes.map(axis=>[axis+'s',[...tables[axis].values()].filter(d=>d.contract===c.contract&&(!d.components||d.components.includes(c.id))).map(d=>({...metadata(d),...(d.id===c.defaults[axis]&&c.defaultLabels?.[axis]?{label:c.defaultLabels[axis]}:{})}))]))}))};

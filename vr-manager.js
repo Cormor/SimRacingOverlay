@@ -73,7 +73,7 @@
     missing: '当前安装缺少 VR 组件。'
   };
 
-  let current, dirty = false, saving = false, restart = false, failure = '', observed = 0;
+  let current, dirty = false, saving = false, restart = false, failure = '';
   function show(value) {
     if (!value) return;
     if (!dirty && !saving) {
@@ -119,6 +119,13 @@
         }
         const details = input.closest('details');
         if (details) details.open = true;
+        const disclosure = input.closest('[data-settings-disclosure]');
+        if (disclosure) {
+          const toggle = disclosure.querySelector('button[aria-expanded]');
+          const fold = disclosure.lastElementChild;
+          if (toggle && fold?.hidden) toggle.click();
+        }
+        input.focus?.();
         input.reportValidity();
         return null;
       }
@@ -168,9 +175,9 @@
       show(current);
     }
   }
-  const unsubscribe = api.onManagerState(state => { observed++; accept(state); });
+  const unsubscribe = api.onManagerState(state => { accept(state); });
   api.getManagerState().then(state => {
-    if (!observed) accept(state);
+    if (!current) accept(state);
   }).catch(error => {
     if (!current) {
       status.textContent = error.message;

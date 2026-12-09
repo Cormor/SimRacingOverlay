@@ -222,7 +222,7 @@
           crossForce: Math.abs(axis === 'lateral' ? w.fx : w.fy) / w.load,
           load: w.load, speed, slipSign: sign(axis === 'lateral' ? nativeAngle : ratio), forceSign: sign(axis === 'lateral' ? w.fy : w.fx) });
         const lateral = feed(this.mem[i].lateral, invalidLat ? null : point('lateral'), now, fresh, invalidLat);
-        const longitudinal = feed(this.mem[i].longitudinal, invalidLong ? null : point('longitudinal'), now, fresh, invalidLong);
+        const longitudinal = this.options.pedals === null ? null : feed(this.mem[i].longitudinal, invalidLong ? null : point('longitudinal'), now, fresh, invalidLong);
         const forceResponse = { lateral, longitudinal };
         const axleRemaining = vehicleResponse && (i < 2 ? vehicleResponse.frontRemaining : vehicleResponse.rearRemaining);
         const body = available && num(axleRemaining) && num(vehicleResponse?.confidence) && vehicleResponse.confidence > 0 ? { value: clamp(axleRemaining), confidence: clamp(vehicleResponse.confidence), source: 'body-response', dashed: true } : null;

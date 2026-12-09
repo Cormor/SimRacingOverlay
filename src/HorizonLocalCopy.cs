@@ -18,6 +18,62 @@ static class HorizonLocalCopy {
 
  [DllImport("kernel32.dll",SetLastError=true)]
  static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out uint pid);
+ [DllImport("kernel32.dll",SetLastError=true)]
+ static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+ [DllImport("kernel32.dll",SetLastError=true)]
+ static extern bool CloseHandle(IntPtr handle);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern bool QueryFullProcessImageName(IntPtr process,int flags,StringBuilder name,ref int size);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle file,StringBuilder path,uint capacity,uint flags);
+ [StructLayout(LayoutKind.Sequential)]
+ struct ProcessBasicInformation {
+  public IntPtr Reserved1,PebBaseAddress,Reserved2_0,Reserved2_1,UniqueProcessId,InheritedFromUniqueProcessId;
+ }
+ [DllImport("ntdll.dll")]
+ static extern int NtQueryInformationProcess(IntPtr process,int infoClass,ref ProcessBasicInformation info,int length,out int returnLength);
+
+ static string CanonicalPath(string path){
+  if(string.IsNullOrWhiteSpace(path))return "";
+  string full=Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+  try{
+   if(File.Exists(full)||Directory.Exists(full)){
+    using(var h=CreateFileW(full,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)){
+     if(!h.IsInvalid){
+      var sb=new StringBuilder(512);
+      uint n=GetFinalPathNameByHandleW(h,sb,(uint)sb.Capacity,0);
+      if(n>=sb.Capacity){sb.Capacity=(int)n+1;n=GetFinalPathNameByHandleW(h,sb,(uint)sb.Capacity,0);}
+      if(n>0&&n<sb.Capacity){
+       string s=sb.ToString();
+       if(s.StartsWith(@"\\?\UNC\",StringComparison.OrdinalIgnoreCase))s=@"\\"+s.Substring(8);
+       else if(s.StartsWith(@"\\?\",StringComparison.Ordinal))s=s.Substring(4);
+       return s.TrimEnd(Path.DirectorySeparatorChar);
+      }
+     }
+    }
+   }
+  }catch{}
+  return full;
+ }
+ static string ProcessImagePath(int pid){
+  IntPtr h=OpenProcess(0x1000,false,(uint)pid);
+  if(h==IntPtr.Zero)return null;
+  try{
+   var sb=new StringBuilder(2048);int cap=sb.Capacity;
+   return QueryFullProcessImageName(h,0,sb,ref cap)?sb.ToString():null;
+  }finally{CloseHandle(h);}
+ }
+ static int ParentProcessId(int pid){
+  IntPtr h=OpenProcess(0x1000,false,(uint)pid);
+  if(h==IntPtr.Zero)return -1;
+  try{
+   var pbi=new ProcessBasicInformation();int ret=0;
+   return NtQueryInformationProcess(h,0,ref pbi,Marshal.SizeOf(typeof(ProcessBasicInformation)),out ret)==0
+    ?pbi.InheritedFromUniqueProcessId.ToInt32():-1;
+  }finally{CloseHandle(h);}
+ }
 
  static int Big16(byte[] bytes,int offset){return (bytes[offset]<<8)|bytes[offset+1];}
 
@@ -36,8 +92,21 @@ static class HorizonLocalCopy {
  }
 
  static bool BridgeMatches(Process process, string path){
-  try{return string.Equals(process.MainModule.FileName,path,StringComparison.OrdinalIgnoreCase);}
-  catch(InvalidOperationException){return false;}catch(System.ComponentModel.Win32Exception){return false;}
+  try{
+   string actual=ProcessImagePath(process.Id)??process.MainModule.FileName;
+   return string.Equals(CanonicalPath(actual),CanonicalPath(path),StringComparison.OrdinalIgnoreCase);
+  }catch(InvalidOperationException){return false;}catch(System.ComponentModel.Win32Exception){return false;}
+ }
+ static bool HostAuthorized(Process host, Process bridge){
+  // Primary check: caller is the direct parent that spawned our same-directory SimRacingBridge.exe (works for any portable/installed path).
+  if(ParentProcessId(bridge.Id)==host.Id){
+   try{
+    if(host.StartTime<=bridge.StartTime.AddSeconds(1))return true;
+   }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){return true;}
+  }
+  // Backward compatibility: legacy Electron layout runtime\electron\SimRacingOverlay.exe.
+  string electron=Path.Combine(Runtime,"electron","SimRacingOverlay.exe");
+  return File.Exists(electron)&&BridgeMatches(host,electron);
  }
  static Process FindBridge(){
   string path=Path.Combine(Runtime,"SimRacingBridge.exe");
@@ -99,7 +168,7 @@ static class HorizonLocalCopy {
 
  static string DataPipeName(){
   using(var sha=System.Security.Cryptography.SHA256.Create()){
-   string root=Path.GetFullPath(Path.Combine(Runtime,"..")).TrimEnd(Path.DirectorySeparatorChar).ToUpperInvariant();
+   string root=CanonicalPath(Path.Combine(Runtime,"..")).ToUpperInvariant();
    return PipeName+"-"+BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(root)),0,12).Replace("-","");
   }
  }
@@ -109,7 +178,7 @@ static class HorizonLocalCopy {
   using(var pipe=new NamedPipeClientStream(".",DataPipeName(),PipeDirection.Out,PipeOptions.Asynchronous,TokenImpersonationLevel.Identification)){
    if(!commands.Attach(observer,pipe,request))return;
    try{
-    pipe.Connect(1000);
+    pipe.Connect(8000);
     uint serverPid;
     if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out serverPid)||serverPid!=bridgePid)throw new IOException("Data pipe belongs to an unexpected process.");
     byte[] header=BitConverter.GetBytes((ushort)port);
@@ -152,9 +221,8 @@ static class HorizonLocalCopy {
   using(var host=Process.GetProcessById(pid))
   using(var pipe=new NamedPipeClientStream(".",ControlPipeName(pid,nonce),PipeDirection.InOut,PipeOptions.None,TokenImpersonationLevel.Identification))
   using(var game=new HorizonGameEndpoint()){
-   string electron=Path.Combine(Runtime,"electron","SimRacingOverlay.exe");
-   if(!BridgeMatches(host,electron))return 2;
-   pipe.Connect(1200);
+   if(!HostAuthorized(host,bridge))return 2;
+   pipe.Connect(8000);
    uint controlPid;
    if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out controlPid)||controlPid!=pid)return 2;
    using(var reader=new StreamReader(pipe,Encoding.ASCII))

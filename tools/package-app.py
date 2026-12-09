@@ -12,7 +12,13 @@ def copy(source,relative):
  target=out/relative;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,target)
 for pattern in ('*.js','*.cjs','*.css','*.html','*.lua','*.ps1','*.cmd','VERSION','LICENSE'):
  for source in root.glob(pattern):
-  if source.name not in ('Install.ps1','Install.cmd','Uninstall.ps1'):copy(source,source.name)
+  if source.name not in ('Install.ps1','Install.cmd','Uninstall.ps1','ui-tokens.css','ui-foundation.css'):copy(source,source.name)
+comp_vendor=Path('src/vendor/lixing-components')
+comp_lock=json.loads((root/comp_vendor/'release.json').read_text(encoding='utf-8'))
+for name,expected in comp_lock['files'].items():
+ relative=comp_vendor/name
+ if hashlib.sha256((root/relative).read_bytes()).hexdigest()!=expected:
+  raise RuntimeError('Shared LixingComponents web asset hash mismatch: '+name)
 for directory in ('src','defaults','licenses','assets'):
  for source in (root/directory).rglob('*'):
   if not source.is_file():continue

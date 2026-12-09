@@ -36,7 +36,7 @@
    // The inertial velocity heading equals body heading + body sideslip.
    // Its rotation therefore follows r_path = r_body + beta_dot (right-positive).
    const pathYaw=yaw+betaRate,ratioK=this.k??35,neutralYaw=geo?speed/geo.wheelbase*Math.tan(geo.angle):finite(steer)?speed*steer/ratioK:null;
-   const turnSign=Math.sign(neutralYaw||yaw),commanded=finite(neutralYaw)&&Math.abs(steer||0)>.00001;
+   const turnSign=Math.sign(neutralYaw||yaw),commanded=finite(neutralYaw)&&Math.abs(geo?geo.angle:(steer||0))>.00001;
    const commandSign=commanded?Math.sign(neutralYaw):0;if(commandSign!==this.commandSign){this.commandSign=commandSign;this.turnStart=now;}
    const aligned=commanded&&yaw*neutralYaw>=0;
    const observedTurn=Math.max(0,turnSign*yaw,turnSign*pathYaw);
@@ -70,7 +70,7 @@
    const kSample=Math.abs(steer||0)>.15&&Math.abs(curvature)>.003&&speed>8&&Math.abs(beta)<.12&&Math.abs(betaRate)<.4?Math.abs(steer)/Math.abs(curvature):null;
    if(!geo&&kSample!==null&&kSample>=15&&kSample<=80){if(this.k===null)this.k=kSample;else this.k+=(kSample-this.k)*(1-Math.exp(-learnDt/2000));}
    const loadGate=smooth((Math.abs(curvature)-.004)/.004);
-   const underRaw=aligned&&span>=40&&!entering?smooth(Math.max(0,deficit-.06)/.42)*errorWeight*loadGate:0;
+   const underRaw=aligned&&span>=40&&!entering&&!pathReversed?smooth(Math.max(0,deficit-.06)/.42)*errorWeight*loadGate:0;
    // Steering margin from the current steering demand, not from a yaw-error
    // threshold. The geometric angle needed for the reference lateral load grows
    // with speed, so more steering at the same speed lowers the margin smoothly;
@@ -90,7 +90,8 @@
    }else this.aySince=null;
    const wet=Math.max(0,Math.min(1,(g.statuses?.trackWetness??0)/7));
    const wetFactor=1-.4*wet;
-   const target=this.aPeak===null?14*wetFactor:clip(this.aPeak*1.02*wetFactor,8.0,18);
+   // Measured aPeak already reflects current surface grip; apply wetFactor only to the prior.
+   const target=this.aPeak===null?14*wetFactor:clip(this.aPeak*1.02,8.0,60);
    // Reference changes slowly and is rate-limited, so the bar moves smoothly
    // when the estimated grip changes instead of stepping.
    this.aRef+=clip(target-this.aRef,-1.2*refDt/1000,1.2*refDt/1000);
@@ -133,7 +134,7 @@
    }
    const slipL=geo?geo.wheelbase:2.6,slipA=slipL*.5,slipB=slipL*.5;
    const slipDelta=geo?geo.angle:finite(steer)?steer*slipL/ratioK:0;
-   const slipVy=speed*Math.sin(beta),slipVx=Math.max(.1,speed*Math.cos(beta));
+   const slipVy=v[0],slipVx=Math.max(.1,speed);
    const slipFront=speed>=5?clip((slipDelta-Math.atan2(slipVy+slipA*yaw,slipVx))*180/Math.PI,-45,45):null;
    const slipRear=speed>=5?clip((-Math.atan2(slipVy-slipB*yaw,slipVx))*180/Math.PI,-45,45):null;
    return {available:frontRemaining!==null||rearRemaining!==null,frontRemaining,rearRemaining,understeer,oversteer,sway,
@@ -239,7 +240,8 @@
    const pathYaw=finite(motionYaw)?motionYaw:yaw+derivative(this.motion,'beta');
    const betaRate=pathYaw-yaw;
    const frontUse=peakAxle(0),rearUse=peakAxle(2),curvature=pathYaw/speed;
-   const normal=frontUse!==null&&rearUse!==null&&frontUse<.55&&rearUse<.55&&Math.abs(betaRate)<.3&&g.handbrake<.1;
+   const hb=finite(g.handbrake)?g.handbrake:0;
+   const normal=frontUse!==null&&rearUse!==null&&frontUse<.55&&rearUse<.55&&Math.abs(betaRate)<.3&&hb<.1;
    if(normal&&row.steer!==null&&Math.abs(row.curvature)>.001){
     this.training=this.training.filter(sample=>now-sample.t<=45000).slice(-350);this.training.push(row);
    }

@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>SimRacingOverlay · 管理窗口</title>
+    <script>try{if(localStorage.getItem('sro-ui-theme')==='light')document.documentElement.dataset.theme='light';}catch{}</script>
     <link rel="icon" type="image/svg+xml" href="assets/app-icon.svg" />
 
     <link rel="stylesheet" href="src/vendor/lixing-components/tokens.css" />
@@ -166,23 +167,23 @@
             <h1>布局编辑</h1>
             <button id="undo" class="lx-button" data-tooltip="撤销 Ctrl+Z">撤销</button>
             <button id="redo" class="lx-button" data-tooltip="重做 Ctrl+Shift+Z">重做</button>
-            <details id="layoutFiles" class="toolbar-disclosure">
-              <summary>布局文件</summary>
-              <div class="toolbar-popover" role="group" aria-label="布局文件">
+            <div class="toolbar-disclosure">
+              <button id="layoutFiles" class="lx-button" type="button">布局文件</button>
+              <div id="layoutFilesPanel" class="lx-popover toolbar-popover" hidden>
                 <p class="muted">导入会替换当前布局。</p>
                 <div class="toolbar-actions">
                   <button id="importLayout" class="lx-button">导入布局</button>
                   <button id="exportLayout" class="lx-button">导出布局</button>
                 </div>
               </div>
-            </details>
-            <details id="layoutResetActions" class="toolbar-disclosure">
-              <summary>整套布局</summary>
-              <div class="toolbar-popover" role="group" aria-label="整套布局操作">
+            </div>
+            <div class="toolbar-disclosure">
+              <button id="layoutResetActions" class="lx-button" type="button">整套布局</button>
+              <div id="layoutResetPanel" class="lx-popover toolbar-popover" hidden>
                 <p class="muted">恢复后可撤销。</p>
                 <button id="resetAllLayout" class="lx-button">恢复默认布局</button>
               </div>
-            </details>
+            </div>
             <span id="selectionSummary" class="muted"></span>
           </div>
           <div id="directControlsHost" class="direct-controls" hidden>
@@ -209,7 +210,7 @@
                 <button
                   id="moveAll"
                   class="lx-button"
-                  data-tooltip="选择全部未锁定组件，含隐藏项；拖动任一已选组件整体移动"
+                  data-tooltip="选择全部已显示且未锁定的组件；拖动任一已选组件整体移动"
                 >
                   整体移动
                 </button>
@@ -405,20 +406,29 @@
           <div class="task-page-heading"><h1>组件样式</h1></div>
           <div class="component-grid">
             <article class="lx-surface component-options">
-              <label class="lx-field">
-                <span>组件</span>
+              <div class="lx-field">
+                <span>组件分组</span>
                 <div id="componentSelect"></div>
-              </label>
+                <small id="componentGroupMembers" class="muted component-group-members" hidden></small>
+              </div>
+              <p id="componentGroupDivergence" class="lx-status" role="status" data-tone="info" hidden></p>
               <div id="componentFields">
-                <h3>显示效果</h3>
-                <div id="componentDisplayFields"></div>
+                <section id="componentAlgorithmSection" class="component-section">
+                  <div class="component-section-head">
+                    <h3>计算方式</h3>
+                    <div id="componentAlgoDetailToggle" class="component-algo-toggle"></div>
+                  </div>
+                  <div id="componentAlgorithmFields"></div>
+                  <div id="componentAlgoExplain" class="component-algo-explain" hidden></div>
+                </section>
+                <section class="component-section">
+                  <h3>显示效果</h3>
+                  <div id="componentDisplayFields"></div>
+                  <div id="componentParamFields" class="component-param-fields" hidden></div>
+                </section>
                 <div class="settings-disclosure" data-settings-disclosure>
-                  <h3><button type="button">配色与辅助</button></h3>
+                  <h3><button type="button" aria-expanded="true">配色与辅助</button></h3>
                   <div id="componentAccessFields"></div>
-                </div>
-                <div class="settings-disclosure" data-settings-disclosure>
-                  <h3><button type="button">计算方式</button></h3>
-                  <div hidden id="componentAlgorithmFields"></div>
                 </div>
               </div>
               <p id="componentMotionHint" class="muted"></p>
@@ -458,10 +468,19 @@
               <p id="componentCompatibility" class="lx-status" role="status" aria-live="polite">
                 正在读取组件…
               </p>
-              <details id="componentDraftDirectory" class="draft-directory" hidden>
-                <summary id="componentDraftSummary"></summary>
-                <div id="componentDraftList"></div>
-              </details>
+              <div id="componentDraftDirectory" class="draft-directory" hidden>
+                <button
+                  id="componentDraftSummary"
+                  class="lx-disclosure"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="componentDraftList"
+                >
+                  <span data-icon="chevron"></span>
+                  <span id="componentDraftSummaryText"></span>
+                </button>
+                <div id="componentDraftList" hidden></div>
+              </div>
             </div>
             <div class="component-actions">
               <button id="componentApply" class="lx-button lx-button--primary" disabled>应用到此组件</button>
@@ -476,11 +495,11 @@
             <div class="settings-grid">
               <article class="lx-surface">
                 <h2>盘面与仪表</h2>
-                <label class="lx-field">
+                <div class="lx-field">
                   <span>选择盘面</span>
                   <div id="faceSelect"></div>
                   <small class="muted">已安装盘面选择后立即切换；未安装盘面需下载。</small>
-                </label>
+                </div>
                 <div class="face-use-status" aria-label="盘面使用状态">
                   <p id="activeFaceStatus" role="status">正在读取当前盘面…</p>
                   <p id="browsingFaceStatus" class="muted" hidden></p>
@@ -819,7 +838,7 @@
           <div id="connection-obs" class="connection-panel" hidden>
             <article class="lx-surface obs-card">
               <h2>OBS 浏览器源</h2>
-              <p class="muted">将地址填入 OBS 的浏览器源；在 OBS 中调整位置。</p>
+              <p class="muted">将地址填入 OBS 的浏览器源；在 OBS 中调整位置。OBS 画面与桌面 HUD 显隐独立。</p>
               <div class="obs-address-row">
                 <label class="lx-field">
                   <span>本地地址</span>

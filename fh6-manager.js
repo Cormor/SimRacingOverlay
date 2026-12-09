@@ -52,8 +52,8 @@
     for (const button of modes.items) button.disabled = !loaded || busy;
     savePorts.hidden = !loaded || selected === 'off' || canonical[selected].enabled || !hasDraft(selected);
     savePorts.disabled = busy || !!switching;
-    apply.disabled = !loaded || busy || isCaptureAuthorizing || selected === switching ||
-      selected === committed && !enabledBoth() && !hasDraft(selected) && !canRetry[selected]?.(phase);
+    apply.disabled = !loaded || busy || (!isCaptureAuthorizing && (selected === switching ||
+      selected === committed && !enabledBoth() && !hasDraft(selected) && !canRetry[selected]?.(phase)));
     const labels = {
       starting: selected === 'relay' ? '正在打开接收端口…' : '正在确认旁路采集端口…',
       listening: `UDP ${relay?.listenPort} 已就绪，等待游戏数据。`,
@@ -82,7 +82,8 @@
     status.dataset.tone = isReady[selected]?.(phase) ? 'success' : ['error', 'denied'].includes(phase) ? 'warning' : 'info';
     if (error.textContent !== detail) error.textContent = detail;
     error.hidden = !detail;
-    apply.textContent = selected === 'off' ? '关闭地平线 6 专用接入'
+    apply.textContent = isCaptureAuthorizing ? '取消等待授权'
+      : selected === 'off' ? '关闭地平线 6 专用接入'
       : selected === 'capture' && phase === 'permission-required' ? '授权采集'
       : canRetry[selected]?.(phase) ? '重试采集'
       : selected === committed && !enabledBoth() ? '保存端口' : '应用采集方式';
@@ -168,6 +169,10 @@
   apply.addEventListener('click', async () => {
     if (apply.disabled) return;
     const target = selected;
+    if (target === 'capture' && getPhase('capture') === 'authorizing') {
+      await run(() => disable('capture'));
+      return;
+    }
     const ports = target === 'off' ? {} : readPorts(target);
     if (!ports) return;
     await run(async () => {

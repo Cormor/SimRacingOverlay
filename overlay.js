@@ -50,7 +50,9 @@ let paintScale=1,previewDrawing=false,vrDrawing=false,activeComponentTokens=null
 let state={connected:false},angle=0,qaClock=null;
 let layoutStamp=null,inputButtonsStamp='';
 function notifyEditorState(){
- const stamp=state.connected?(state.buttons||[]).join(','):'';
+ const hw=getHardwareStatus(),wheelId=hw.hardware?.channels?.steering?.deviceId,wheel=hw.devices.find(d=>d.id===wheelId);
+ const buttons=state.connected?(wheel?.buttons?.length?wheel.buttons:state.buttons||[]):[];
+ const stamp=buttons.join(',');
  if(stamp!==inputButtonsStamp){inputButtonsStamp=stamp;window.dispatchEvent?.(new Event('overlay-buttons-change'));}
  if(!Number.isInteger(state.layoutRevision))return;
  const revision=(state.transport?.epoch||'')+':'+state.layoutRevision;
@@ -223,7 +225,7 @@ function openSteeringStream(){
   try{
    const data=JSON.parse(event.data);
    const frame=publishedFrame(data.transport,performance.now());
-   if(frame)observeHardware(data,{steering:{state:data.state,value:data.angle,ageMs:data.ageMs}},frame.at);
+   if(frame){observeHardware(data,{steering:{state:data.state,value:data.angle,ageMs:data.ageMs}},frame.at);steeringLastAt=frame.at;lastActivityAt=frame.at;scheduleRender();}
   }catch{/* A malformed message cannot refresh the age of the last sample. */}
  };
  // EventSource reconnects; the last sample expires by its capture age.
@@ -248,6 +250,8 @@ const costBounds=[.1,.25,.5,1,2,4,8,16,32,64,Infinity];
 function observeCost(kind,ms){const c=runtimePerf[kind];c.count++;c.totalMs+=ms;c.maxMs=Math.max(c.maxMs,ms);c.buckets[costBounds.findIndex(b=>ms<=b)]++;}
 function getPerformance(){const elapsedMs=performance.now()-runtimePerf.startedAt;const cost=c=>({count:c.count,totalMs:c.totalMs,maxMs:c.maxMs,buckets:c.buckets.slice()});return {elapsedMs,polls:runtimePerf.polls,errors:runtimePerf.errors,renders:runtimePerf.renders,displayFrames:runtimePerf.displayFrames||0,displayElapsed:runtimePerf.displayElapsed||0,slowDisplayFrames:runtimePerf.slowDisplayFrames||0,prepares:runtimePerf.prepares||0,uniquePackets:runtimePerf.uniquePackets,processingMode:runtimePerf.processingMode||processor?.status().mode||'main',processing:processor?.status()??null,processingErrors:runtimePerf.processingErrors||0,lastProcessingError:runtimePerf.lastProcessingError??null,discardedResults:runtimePerf.discardedResults||0,transport:streaming?'events':'http',clock:transportClock.status(),agedFrames:runtimePerf.agedFrames||0,streamFrames:runtimePerf.streamFrames||0,coalescedFrames:runtimePerf.coalescedFrames||0,algorithm:cost(runtimePerf.algorithm),network:cost(runtimePerf.network),bucketUpperMs:costBounds.map(b=>Number.isFinite(b)?b:null)};}
 const gBallModel=typeof GBall!=='undefined'?new GBall.Model(qa?null:window.sessionStorage):null;let gBallView=null;
+gBallModel?.setScaleMode?.(componentSnapshot?.selection?.gBall?.algorithm);
+if(typeof addEventListener==='function')addEventListener('pagehide',()=>gBallModel?.persist?.());
 const layout=typeof OverlayLayout!=='undefined'?OverlayLayout:{begin(){},group(id,draw){draw();},flush(){}};
 if(params.has('stage')&&typeof OverlayLayout!=='undefined'){try{OverlayLayout.setDesktopStage(JSON.parse(params.get('stage')));}catch{}}
 const latch={};
@@ -266,7 +270,7 @@ const defaultControls=[
 ];
 const defaultEncoders=[{x:359,y:766,b:[26,27],first:53,led:8},{x:476,y:878,b:[39,40],first:89,led:9},{x:837,y:878,b:[30,31],first:77,led:10},{x:954,y:766,b:[28,29],first:65,led:11}];
 const defaultLedShapes=[{"led": 0, "points": [[481, 338], [482, 337], [492, 331], [496, 329], [498, 331], [498, 348], [497, 349], [495, 349], [492, 347], [482, 340], [481, 339]]}, {"led": 1, "points": [[475, 344], [476, 343], [477, 343], [492, 354], [496, 357], [496, 358], [495, 359], [476, 359], [475, 358]]}, {"led": 2, "points": [[481, 366], [483, 365], [496, 365], [498, 367], [498, 384], [496, 386], [491, 381], [481, 368]]}, {"led": 3, "points": [[533, 319], [535, 317], [542, 316], [552, 315], [554, 315], [555, 316], [555, 318], [551, 326], [549, 328], [541, 328], [536, 323]]}, {"led": 4, "points": [[559, 324], [563, 316], [565, 314], [575, 314], [577, 316], [581, 322], [581, 324], [580, 325], [576, 326], [564, 327], [560, 327], [559, 326]]}, {"led": 5, "points": [[583, 314], [584, 313], [593, 312], [604, 312], [605, 313], [600, 323], [599, 324], [592, 325], [591, 325], [588, 322], [585, 318], [583, 315]]}, {"led": 6, "points": [[608, 322], [609, 320], [613, 313], [614, 312], [623, 311], [626, 314], [630, 320], [630, 323], [609, 323]]}, {"led": 7, "points": [[633, 312], [634, 311], [652, 311], [653, 312], [653, 313], [652, 322], [651, 323], [650, 323], [640, 322], [637, 319], [634, 315], [633, 313]]}, {"led": 8, "points": [[660, 311], [679, 311], [680, 312], [680, 313], [676, 319], [672, 323], [662, 323], [660, 322]]}, {"led": 9, "points": [[682, 322], [683, 320], [687, 314], [690, 311], [695, 311], [699, 312], [700, 313], [703, 318], [705, 322], [705, 323], [703, 324], [683, 323]]}, {"led": 10, "points": [[708, 313], [709, 312], [720, 312], [729, 313], [729, 316], [724, 323], [723, 324], [714, 324], [713, 323], [708, 314]]}, {"led": 11, "points": [[732, 323], [733, 321], [737, 315], [738, 314], [744, 314], [749, 315], [750, 316], [754, 324], [754, 326], [753, 327], [750, 327], [738, 326], [732, 325]]}, {"led": 12, "points": [[757, 317], [758, 316], [766, 316], [777, 317], [779, 319], [778, 321], [774, 326], [772, 328], [764, 328], [762, 327]]}, {"led": 13, "points": [[815, 330], [816, 329], [817, 329], [819, 330], [826, 334], [831, 337], [832, 338], [829, 341], [819, 348], [817, 349], [815, 349]]}, {"led": 14, "points": [[817, 357], [819, 355], [834, 344], [836, 343], [837, 343], [838, 344], [838, 358], [837, 359], [819, 359], [817, 358]]}, {"led": 15, "points": [[815, 366], [816, 365], [820, 365], [831, 366], [831, 368], [830, 370], [827, 374], [820, 383], [817, 386], [816, 386], [815, 385]]}];
-const defaultFace={id:'default',name:'原款方向盘',controls:defaultControls.map((c,i)=>({...c,id:'button-'+i,label:'按键 '+(i+1)})),encoders:defaultEncoders.map((e,i)=>({...e,id:'encoder-'+i,label:'旋钮 '+(i+1),r:69})),ledShapes:defaultLedShapes,dashboard:[529,344,256,81.4],center:[655,602.5],calibration:[1139/1158,1]};
+const defaultFace={id:'default',name:'原款方向盘',size:[1315,1197],controls:defaultControls.map((c,i)=>({...c,id:'button-'+i,label:'按键 '+(i+1)})),encoders:defaultEncoders.map((e,i)=>({...e,id:'encoder-'+i,label:'旋钮 '+(i+1),r:69})),ledShapes:defaultLedShapes,dashboard:[529,344,256,81.4],center:[655,602.5],calibration:[1139/1158,1]};
 let activeFace=defaultFace,controls=defaultFace.controls.map(c=>({...c,b:c.b.slice()})),encoders=defaultFace.encoders,ledShapes=defaultLedShapes;
 let mappingHighlight=null;
 let faceRequest=0,pendingFace=null,faceError=null,observedLayoutFace='default',faceJob=null,faceDisposed=false,activeFaceEpoch=0;
@@ -582,63 +586,129 @@ function rememberPreviewInput(input){const identity=JSON.stringify([input.state.
 function presentationView(a,now){
  if(!a.fresh){presentation=null;presentationAt=null;return a;}
  const dt=presentationAt===null?Infinity:now-presentationAt,old=presentation;presentationAt=now;
- const blend=(prev,value)=>Number.isFinite(prev)&&dt>0&&dt<100?prev+(value-prev)*(1-Math.exp(-dt/25)):value;
+ const blend=(prev,value,tau=25)=>Number.isFinite(prev)&&dt>0&&dt<100?prev+(value-prev)*(1-Math.exp(-dt/tau)):value;
  const g=a.grip;if(!g)return a;
  const axles={};
  for(const key of ['front','rear']){const x=g.axles?.[key];if(!x)continue;
   const hard=x.reason==='unloaded'||x.reason==='low-speed'||x.support!==old?.grip?.axles?.[key]?.support;
   const value=hard?x.reserve.value:blend(old?.grip?.axles?.[key]?.reserve?.value,x.reserve.value);
   const currentValue=hard?(x.currentReserve?.value??value):blend(old?.grip?.axles?.[key]?.currentReserve?.value,x.currentReserve?.value??value);
-  const sides=x.sides?.map((side,i)=>{const prior=old?.grip?.axles?.[key]?.sides?.[i],direct=hard||side.unloaded||prior?.unloaded!==side.unloaded;return {...side,value:direct?side.value:blend(prior?.value,side.value),current:direct?side.current:blend(prior?.current,side.current)};});
-  axles[key]={...x,sides,currentReserve:{value:Math.max(value,currentValue)},reserve:{...x.reserve,value,low:Math.min(x.reserve.low,value),high:Math.max(x.reserve.high,value)}};
+  axles[key]={...x,currentReserve:{value:Math.max(value,currentValue)},reserve:{...x.reserve,value,low:Math.min(x.reserve.low,value),high:Math.max(x.reserve.high,value)}};
  }
+ // Asymmetric presentation smoothing for lateralSlip: fast drop (20ms) keeps warnings prompt, slower recovery (55ms) suppresses bump chatter.
+ const lateralSlip=Array.isArray(a.lateralSlip)?a.lateralSlip.map((val,i)=>{
+  if(!Number.isFinite(val)||a.unloaded?.[i])return val;
+  const prev=old?.lateralSlip?.[i];
+  if(!Number.isFinite(prev)||old?.unloaded?.[i])return val;
+  return blend(prev,val,val<prev?20:55);
+ }):a.lateralSlip;
+ const lateral=a.lateral?{
+  front:Number.isFinite(a.lateral.front)?blend(old?.lateral?.front,a.lateral.front,30):a.lateral.front,
+  rear:Number.isFinite(a.lateral.rear)?blend(old?.lateral?.rear,a.lateral.rear,30):a.lateral.rear
+ }:a.lateral;
+ const vr=g.vehicleResponse;
+ const vehicleResponse=vr?{
+  ...vr,
+  slipAngleFront:Number.isFinite(vr.slipAngleFront)?blend(old?.grip?.vehicleResponse?.slipAngleFront,vr.slipAngleFront,30):vr.slipAngleFront,
+  slipAngleRear:Number.isFinite(vr.slipAngleRear)?blend(old?.grip?.vehicleResponse?.slipAngleRear,vr.slipAngleRear,30):vr.slipAngleRear
+ }:vr;
  const feedback=FeedbackResearch.ageView(a.feedback,now);
  const needle=Math.sign(old?.grip?.needle)!==Math.sign(g.needle)?g.needle:blend(old?.grip?.needle,g.needle);
  const freshCue=cue=>cue&&now-cue.observedAt<240?cue:null;
  const frontResponse=freshCue(a.frontResponse)??(a.frontResponse?.reduction>0?{reduction:0,evidenceExpired:true}:null);
- presentation={...a,grip:{...g,axles,needle},feedback,frontResponse,drive:freshCue(a.drive),brake:freshCue(a.brake)};return presentation;
+ presentation={...a,lateralSlip,lateral,grip:{...g,axles,needle,vehicleResponse},feedback,frontResponse,drive:freshCue(a.drive),brake:freshCue(a.brake)};return presentation;
 }
 function drivingUi(s,online,a,group=(id,draw)=>layout.group(id,draw)){
  const nativeF=online&&a.fresh?a.lateral?.front:null;
  const nativeR=online&&a.fresh?a.lateral?.rear:null;
- const slipF=online&&a.fresh?a.grip?.vehicleResponse?.slipAngleFront:null;
- const slipR=online&&a.fresh?a.grip?.vehicleResponse?.slipAngleRear:null;
  const useF=Number.isFinite(nativeF),useR=Number.isFinite(nativeR);
- group('frontLateral',()=>{const value=useF?nativeF:slipF;lateralBar(500,119,480,value,useF?20:15,useF?'':'F',useF?null:UI.colors.estimateFront,!useF);if(activeComponentAssistance!=='none'&&Number.isFinite(value))text((useF?'前':'前估')+value.toFixed(1)+'°',785,119,16,activeComponentTokens?.text||'#f4f1e8');});
+ group('frontLateral',()=>{
+  const nativeOnlyF=(a.algorithmSelection?.frontLateral?.algorithm||componentFrames.frontLateral?.selection?.algorithm||componentSnapshot?.selection?.frontLateral?.algorithm)==='lateral-angle.native-only';
+  const slipF=!nativeOnlyF&&online&&a.fresh?a.grip?.vehicleResponse?.slipAngleFront:null;
+  const value=useF?nativeF:slipF;
+  lateralBar(500,119,480,value,useF?20:15,useF?'':'F',useF?null:UI.colors.estimateFront,!useF);
+  if(activeComponentAssistance!=='none'&&Number.isFinite(value))text((useF?'前':'前估')+value.toFixed(1)+'°',785,119,16,activeComponentTokens?.text||'#f4f1e8');
+ });
  group('handling',()=>steeringNeedle(s,online,a));
  group('frontResponse',()=>sideLateral(online,a,0,245));
  group('rearResponse',()=>sideLateral(online,a,1,755));
- group('rearLateral',()=>{const value=useR?nativeR:slipR;lateralBar(500,787,480,value,useR?20:15,useR?'':'R',useR?null:UI.colors.estimateRear,!useR);if(activeComponentAssistance!=='none'&&Number.isFinite(value))text((useR?'后':'后估')+value.toFixed(1)+'°',785,787,16,activeComponentTokens?.text||'#f4f1e8');});
+ group('rearLateral',()=>{
+  const nativeOnlyR=(a.algorithmSelection?.rearLateral?.algorithm||componentFrames.rearLateral?.selection?.algorithm||componentSnapshot?.selection?.rearLateral?.algorithm)==='lateral-angle.native-only';
+  const slipR=!nativeOnlyR&&online&&a.fresh?a.grip?.vehicleResponse?.slipAngleRear:null;
+  const value=useR?nativeR:slipR;
+  lateralBar(500,787,480,value,useR?20:15,useR?'':'R',useR?null:UI.colors.estimateRear,!useR);
+  if(activeComponentAssistance!=='none'&&Number.isFinite(value))text((useR?'后':'后估')+value.toFixed(1)+'°',785,787,16,activeComponentTokens?.text||'#f4f1e8');
+ });
  // Pedal input and its release outline are one inseparable editable control.
  group('decel',()=>{if(online&&a.fresh&&Number.isFinite(a.decel)){
   const value=Math.abs(a.decel)<.005?0:a.decel;text('实际减速',500,658,UI.sizes.label,'#c1ccd9');text((value<0?'−':'')+Math.abs(value).toFixed(2)+' g',500,691,UI.sizes.value,'#f5f9ff');
  }});
 }
+let lastPeakGeometry;
 function drawGBall(v){
- const x=500,y=423,r=60,scale=v?.scale||.4,c=v?.current,position=p=>{const length=Math.hypot(p.x,p.y),f=(r-4)/Math.max(scale,length);return {x:x+p.x*f,y:y+p.y*f};};
- ctx.save();ctx.lineWidth=.85;ctx.strokeStyle='#90a8b69c';ctx.fillStyle='#081521c4';ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.stroke();
- ctx.strokeStyle='#7b99a633';ctx.lineWidth=.55;ctx.beginPath();ctx.arc(x,y,r/2,0,Math.PI*2);ctx.moveTo(x-r,y);ctx.lineTo(x+r,y);ctx.moveTo(x,y-r);ctx.lineTo(x,y+r);ctx.stroke();
- ctx.save();ctx.beginPath();ctx.arc(x,y,r-1,0,Math.PI*2);ctx.clip();
- // A closed polar envelope joins measured sector peaks; no invented radius in unseen directions.
- ctx.save();ctx.strokeStyle='#96e7ee99';ctx.lineWidth=1.05;ctx.lineJoin='round';ctx.shadowBlur=0;ctx.beginPath();
- for(let i=0;i<((v?.peakOutline||v?.peakHull)?.length||0);i++){const p=position((v.peakOutline||v.peakHull)[i]);i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y);}
- ctx.closePath();ctx.stroke();ctx.restore();
- // One fine continuous trace, not overlapping filled dots that build up into a thick band.
- const trail=v?.trail||[];ctx.strokeStyle='#96e7ee';ctx.lineWidth=1.05;ctx.lineCap='round';ctx.lineJoin='round';ctx.globalAlpha=.48;ctx.beginPath();
- for(let i=0;i<trail.length;i++){const p=position({x:trail[i].lateral,y:trail[i].longitudinal});i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y);}if(trail.length>1)ctx.stroke();ctx.globalAlpha=1;
- if(c){const color='#d9ffff';ctx.shadowColor=color;ctx.shadowBlur=(3)*paintScale;const p=position({x:c.lateral,y:c.longitudinal});circle(p.x,p.y,3,color,'#f2ffff',1.2);if(c.magnitude>scale){ctx.strokeStyle='#f2b68b';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,r-3,Math.atan2(p.y-y,p.x-x)-.18,Math.atan2(p.y-y,p.x-x)+.18);ctx.stroke();}ctx.shadowBlur=(0)*paintScale;}
- ctx.restore();
- // History is a shape, not a second data list. Mark its largest direction on the rim.
- const peakPoint=(v?.peakOutline||v?.peakHull||[]).reduce((a,p)=>!a||Math.hypot(p.x,p.y)>Math.hypot(a.x,a.y)?p:a,null);
- if(peakPoint&&Math.hypot(peakPoint.x,peakPoint.y)>.005){const a=Math.atan2(peakPoint.y,peakPoint.x);ctx.strokeStyle='#b3eef3';ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(x,y,r-1,a-.07,a+.07);ctx.stroke();}
- if(activeComponentAssistance!=='none'){
-  ctx.save();ctx.globalAlpha=1;ctx.shadowBlur=0;ctx.fillStyle=activeComponentAssistance==='contrast'?'#ffffff':activeComponentTokens?.text||'#f4f1e8';ctx.strokeStyle=ctx.fillStyle;ctx.lineWidth=2;
-  if(peakPoint&&Math.hypot(peakPoint.x,peakPoint.y)>.005){const p=position(peakPoint);ctx.beginPath();ctx.moveTo(p.x,p.y-5);ctx.lineTo(p.x+5,p.y+4);ctx.lineTo(p.x-5,p.y+4);ctx.closePath();ctx.fill();}
-  if(c){const p=position({x:c.lateral,y:c.longitudinal});ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.stroke();}
-  ctx.restore();
+ const x=500,y=423,r=60,usableRadius=r-4,scale=v?.scale||1.2,current=v?.current;
+ const radial=typeof GBall!=='undefined'&&typeof GBall.radialFraction==='function'
+  ?m=>GBall.radialFraction(m,scale,v?.scaleMode)
+  :m=>Math.min(1,m/scale); // Earlier/custom G-ball modules use linear coordinates.
+ const position=(lateral,longitudinal)=>{
+  const magnitude=Math.hypot(lateral,longitudinal),factor=magnitude?usableRadius*radial(magnitude)/magnitude:0;
+  return {x:x+lateral*factor,y:y+longitudinal*factor};
+ };
+ const outline=v?.peakOutline||v?.peakHull||[];
+ ctx.save();ctx.lineWidth=.85;ctx.strokeStyle='#90a8b69c';ctx.fillStyle='#081521c4';
+ ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.stroke();
+ ctx.strokeStyle='#7b99a633';ctx.lineWidth=.55;ctx.beginPath();
+ if(scale>=.5)ctx.arc(x,y,usableRadius*radial(.5),0,Math.PI*2);
+ ctx.moveTo(x-r,y);ctx.lineTo(x+r,y);ctx.moveTo(x,y-r);ctx.lineTo(x,y+r);ctx.stroke();
+
+ const radii=outline.map(p=>usableRadius*radial(Math.hypot(p.x,p.y)));
+ const gParams=componentFrames.gBall?.selection?.params||componentSnapshot?.selection?.gBall?.params;
+ const sharpness=Number.isFinite(v?.contourSharpness)?v.contourSharpness:(Number.isFinite(gParams?.contourSharpness)?gParams.contourSharpness:(typeof GBall!=='undefined'?GBall.DEFAULT_CONTOUR_SHARPNESS:0.23));
+ const foldDensity=Number.isFinite(v?.contourDensity)?v.contourDensity:(Number.isFinite(gParams?.contourDensity)?gParams.contourDensity:(typeof GBall!=='undefined'?GBall.DEFAULT_CONTOUR_DENSITY:2.5));
+ const liveAngle=current&&current.magnitude>0?Math.atan2(current.longitudinal,current.lateral):null;
+ const liveR=current&&current.magnitude>0?usableRadius*radial(current.magnitude):0;
+ if(!lastPeakGeometry||lastPeakGeometry.sharpness!==sharpness||lastPeakGeometry.foldDensity!==foldDensity||
+   lastPeakGeometry.liveAngle!==liveAngle||lastPeakGeometry.liveR!==liveR||
+   lastPeakGeometry.radii.length!==radii.length||radii.some((value,i)=>value!==lastPeakGeometry.radii[i])){
+  const boundary=typeof GBall!=='undefined'?GBall.peakBoundary?.(radii,usableRadius,{sharpness,foldDensity,liveAngle,liveR}):null;
+  lastPeakGeometry={radii,sharpness,foldDensity,liveAngle,liveR,boundary:boundary??[]};
  }
- text(scale.toFixed(1)+'g',x+r+6,y-4,16,'#d8e7f5');
- text(c?c.magnitude.toFixed(2)+'g':'—g',x,y+27,UI.sizes.label,c?'#f3ffff':'#9aaebe');ctx.restore();
+ const {boundary}=lastPeakGeometry;
+ if(boundary.length>=2){
+  ctx.save();ctx.lineJoin='miter';ctx.miterLimit=3;ctx.lineCap='round';ctx.beginPath();
+  ctx.moveTo(x+boundary[0].x,y+boundary[0].y);
+  for(let i=1;i<boundary.length;i++)ctx.lineTo(x+boundary[i].x,y+boundary[i].y);
+  if(boundary.length>=3){ctx.closePath();ctx.fillStyle='#96e7ee';ctx.globalAlpha=.12;ctx.fill();}
+  ctx.globalAlpha=.88;ctx.strokeStyle='#96e7ee';ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
+ }
+
+ const peak=outline.reduce((best,p)=>!best||Math.hypot(p.x,p.y)>Math.hypot(best.x,best.y)?p:best,null);
+ if(peak&&Math.hypot(peak.x,peak.y)>.005){
+  const heading=Math.atan2(peak.y,peak.x);
+  ctx.strokeStyle='#b3eef3';ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(x,y,r-1,heading-.07,heading+.07);ctx.stroke();
+  if(activeComponentAssistance!=='none'){
+   const p=position(peak.x,peak.y);
+   ctx.fillStyle=activeComponentAssistance==='contrast'?'#ffffff':activeComponentTokens?.text||'#f4f1e8';
+   ctx.beginPath();ctx.moveTo(p.x,p.y-5);ctx.lineTo(p.x+5,p.y+4);ctx.lineTo(p.x-5,p.y+4);ctx.closePath();ctx.fill();
+  }
+ }
+ if(current){
+  const p=position(current.lateral,current.longitudinal);
+  // Keep the complete rim marker and the out-of-range arrow outside any circular clip.
+  circle(p.x,p.y,5.35,'#25d7ad','#123c38',1.1);
+  if(activeComponentAssistance!=='none'){
+   ctx.strokeStyle='#123c38';
+   ctx.lineWidth=1;ctx.beginPath();ctx.arc(p.x,p.y,3.5,0,Math.PI*2);ctx.stroke();
+  }
+  if(current.magnitude>scale){
+   ctx.save();ctx.translate(x,y);ctx.rotate(Math.atan2(current.longitudinal,current.lateral));
+   ctx.fillStyle='#ffc46d';ctx.strokeStyle='#38251b';ctx.lineWidth=.8;ctx.beginPath();
+   ctx.moveTo(67,0);ctx.lineTo(62.5,-2.6);ctx.lineTo(62.5,2.6);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
+  }
+ }
+ text(scale.toFixed(2)+'g',x+74,y-54,14,'#d8e7f5');
+ text(current?current.magnitude.toFixed(2)+'g':'—g',x+65,y+68,16,current?'#f3ffff':'#9aaebe');
+ ctx.restore();
 }
 function centreStripe(){
  // Physical yellow leather centre band, not an emissive LED.
@@ -655,12 +725,12 @@ function componentKey(id,s,online,p,now,faceKey,dashboardKey,a,ball){
  if(id==='brake'||id==='throttle'){const f=componentFrames[id];return [online,p.fresh,id==='brake'?[s.brake,p.brake?.state]:[s.throttle,p.drive?.state],f&&[f.selection,f.semantic.status,f.semantic.signal,f.motion.opacity,f.motion.glow,f.tokens]];}
  if(id.startsWith('slip')&&!id.startsWith('slipAngle')){const i=Number(id.slice(4)),w=g?.wheels?.[i];return [online,g?.available,g?.paused,g?.inMenu,g?.speedKmh,g?.brake,w,a.fresh,a.unloaded?.[i],w?.ratio<-.65||(lockState[i].until||0)>now?Math.floor(now/20):0];}
  if(id==='frontResponse'||id==='rearResponse')return [online,p.fresh,p.lateralSlip,p.frontResponse?.reduction,p.frontResponse?.evidenceExpired,a.grip?.axles?.front?.unloadedSides,a.grip?.axles?.rear?.unloadedSides,p.feedback?.wheels.map(w=>[w.forceResponse.lateral?.gain,w.forceResponse.lateral?.quality])];
- if(id==='frontLateral'||id==='rearLateral')return [online,a.fresh,a.lateral,a.grip?.vehicleResponse?.slipAngleFront,a.grip?.vehicleResponse?.slipAngleRear];
+ if(id==='frontLateral'||id==='rearLateral')return [online,p.fresh,p.lateral,p.grip?.vehicleResponse?.slipAngleFront,p.grip?.vehicleResponse?.slipAngleRear];
  if(id==='handling')return [online,a.fresh,a.steering?.mode,a.handling];
  if(id==='decel')return [online,a.fresh,a.decel];
  if(id==='handbrake')return [online,s.handbrake];
  if(id==='statuses')return [online,g?.available,g?.paused,g?.inMenu,g?.statuses,['absActive','tcActive','escActive'].map(k=>g?.statuses?.[k]===true||performance.now()<(latch[k]||0))];
- if(id==='gBall')return ball;
+ if(id==='gBall'){const f=componentFrames.gBall;return [ball,f?.selection?.params,f?.selection?.assistance,f?.tokens];}
  if(id==='flags')return [online,uiInfo.waiting,g?.available,g?.source,g?.paused,g?.inMenu,g?.statuses?.sessionFlags];
  return now;
 }
@@ -802,24 +872,36 @@ function prepareScene(now,preview=null){
 
 // Three independent clocks: telemetry owns estimation; this 30 Hz fallback owns
 // decoration/deadlines; requestAnimationFrame only submits the newest prepared scene.
-let preparedScene=null,paintPending=false,sceneTimer=null,sceneSignature=null;
+let preparedScene=null,paintPending=false,displayContinuous=false,sceneTimer=null,sceneSignature=null,lastActivityAt=0,steeringLastAt=0;
+function scheduleRender(continuous=false){if(!qa&&!paintPending){paintPending=true;displayContinuous=continuous;requestAnimationFrame(render);}}
 function finishScene(stage,raster,retained,s,online,presented,now,faceKey,dashboardKey,rawGroups,input){
  const jobs=layout.capture?.();
  const keys=Object.fromEntries((jobs||[]).map(j=>[j.id,JSON.stringify([componentKey(j.id,s,online,presented,now,faceKey,dashboardKey,input.assist,input.ball),componentRenderKey(componentFrames[j.id])])]));
  preparedScene={stage,raster,retained,jobs,keys,game:s.game,rawGroups,input};
  rememberPreviewInput(input);
  const signature=JSON.stringify([stage,raster,jobs?.map(j=>[j.id,j.c]),keys,layout.selection?.()]);
- if(signature===sceneSignature)return;sceneSignature=signature;
- if(!qa&&!paintPending){paintPending=true;requestAnimationFrame(render);}
+ const nextAngle=qa?(Number.isFinite(angle)?angle:null):steeringValue(now);
+ const angleChanged=nextAngle!==displayAngle;
+ if(signature===sceneSignature&&!angleChanged)return;
+ sceneSignature=signature;
+ const wakeAt=performance.now();
+ if(angleChanged)steeringLastAt=wakeAt;
+ lastActivityAt=wakeAt;
+ scheduleRender();
 }
 function render(at=performance.now()){
- if(!qa){paintPending=true;requestAnimationFrame(render);}else paintPending=false;
+ paintPending=false;
+ const continuous=displayContinuous;displayContinuous=false;
  runtimePerf.displayFrames=(runtimePerf.displayFrames||0)+1;
- if(displayLastAt!==null){const dt=at-displayLastAt;runtimePerf.displayElapsed=(runtimePerf.displayElapsed||0)+dt;runtimePerf.slowDisplayFrames=(runtimePerf.slowDisplayFrames||0)+(dt>20?1:0);}displayLastAt=at;
+ if(displayLastAt!==null){const dt=at-displayLastAt;if(continuous&&dt<250){runtimePerf.displayElapsed=(runtimePerf.displayElapsed||0)+dt;runtimePerf.slowDisplayFrames=(runtimePerf.slowDisplayFrames||0)+(dt>20?1:0);}}displayLastAt=at;
  if(!preparedScene)return;
  displayAngle=qa?(Number.isFinite(angle)?angle:null):steeringValue(at);paintAngle=displayAngle??0;
  const paintSignature=sceneSignature+'@'+displayAngle;
- if(!qa&&paintSignature===lastPaintSignature)return;lastPaintSignature=paintSignature;
+ const changed=qa||paintSignature!==lastPaintSignature;
+ if(changed){lastPaintSignature=paintSignature;lastActivityAt=at;}
+ // Keep RAF awake only during active visual change, demo, or recent steering stream activity; sleep immediately when static.
+ if(!qa&&(changed||demo||(steeringLastAt&&at-steeringLastAt<120)))scheduleRender(true);
+ if(!changed)return;
  const {stage,raster,retained,jobs,keys,game}=preparedScene;
  runtimePerf.renders++;
  if(canvas.width!==raster.width||canvas.height!==raster.height){canvas.width=raster.width;canvas.height=raster.height;}
@@ -862,7 +944,7 @@ function queueScene(now=performance.now()){
  prepareScene(now);
  if(!qa&&typeof clearTimeout==='function'){
   clearTimeout(sceneTimer);
-  const idle=!demo&&now-lastInputAt>2000;
+  const idle=!demo&&now-lastInputAt>2000&&now-lastActivityAt>2000;
   sceneTimer=setTimeout(()=>{
    // No new telemetry: age displayed state without re-running the physical model.
    if(performance.now()-lastInputAt>400&&gBallModel)gBallView=gBallModel.age(performance.now());
@@ -876,8 +958,8 @@ function startSceneClock(){
  layout.onChange?.(()=>{syncFaceLayout();queueScene(performance.now());});
  syncFaceLayout();
  if(typeof addEventListener==='function')addEventListener('resize',()=>queueScene(performance.now()));
- if(typeof window!=='undefined')window.addEventListener('overlay-refresh',()=>{if(componentPaint)componentPaint.invalidate();sceneSignature=null;queueScene(performance.now());});
- if(typeof document!=='undefined'){let wasHidden=document.hidden===true;document.addEventListener('visibilitychange',()=>{const recovered=wasHidden&&!document.hidden;wasHidden=document.hidden===true;if(recovered&&!demo&&!qa)resetTransportClock();if(!document.hidden){if(componentPaint)componentPaint.invalidate();sceneSignature=null;queueScene(performance.now());}});}
+ if(typeof window!=='undefined')window.addEventListener('overlay-refresh',()=>{if(componentPaint)componentPaint.invalidate();sceneSignature=null;lastPaintSignature=null;queueScene(performance.now());});
+ if(typeof document!=='undefined'){let wasHidden=document.hidden===true;document.addEventListener('visibilitychange',()=>{const recovered=wasHidden&&!document.hidden;wasHidden=document.hidden===true;if(recovered&&!demo&&!qa)resetTransportClock();if(!document.hidden){if(componentPaint)componentPaint.invalidate();sceneSignature=null;lastPaintSignature=null;queueScene(performance.now());}});}
  if(typeof addEventListener==='function')addEventListener('pageshow',event=>{if(event.persisted&&!demo&&!qa)resetTransportClock();});
  if(demo){
   const sample=()=>{const now=performance.now();state={connected:true,angle:35*Math.sin(now/1800),brake:Math.max(0,Math.sin(now/1300))*100,throttle:Math.max(0,Math.cos(now/1700))*100,buttons:[17,26,54],leds:{buttons:['#56f7fc','#ff3165','#56f7fc','#56f7fc','#56f7fc','#56f7fc','#56f7fc','#56f7fc'],knobs:['#ff3366','#2ee973','#315aff','#ff651c'],rpm:Array.from({length:16},(_,i)=>i<11?'#45f7c0':'#111')},ledSource:'demo'};
@@ -910,10 +992,11 @@ async function consume(incoming,receivedAt){
   inputContext=context;inputContextEpoch++;clearAssist();
  }
  lastSourceTime=Number.isFinite(game?.sampleTime)?game.sampleTime:null;
- state=incoming;lastInputAt=receivedAt;notifyEditorState();
+ state=incoming;lastInputAt=receivedAt;
  uiInfo.inputProtocol=typeof incoming.hardware?.epoch==='string'?'capture-clock-v2':'unsupported';
  const newGameReading=rememberGameDisplay(game,receivedAt);
  observeSteering(incoming,receivedAt,newGameReading);
+ notifyEditorState();
  gBallView=gBallModel?.update(incoming.connected?game:null,receivedAt);
  if(game?.paused||game?.inMenu)lastBallDisplay=null;
  else if(newGameReading&&gBallView?.current)lastBallDisplay={current:gBallView.current,at:receivedAt};
@@ -999,4 +1082,4 @@ const previewFactory=typeof ComponentPreview!=='undefined'?ComponentPreview.crea
 }):null;
 window.ComponentPreviewBridge={create:()=>{if(!previewFactory)throw Error('组件预览尚未初始化');return previewFactory();},diagnostics:()=>previewFactory?.diagnostics()};
 
-window.overlayDiagnostics={get controls(){return controls;},get encoders(){return encoders;},getPerformance,getGBall:()=>gBallView,resetGPeak:()=>{if(!gBallModel)return;gBallModel.clearPeak();const now=performance.now();gBallView=gBallModel.view(now);queueScene(now);return {ok:true};},getUi:()=>({...uiInfo}),getState:()=>state,getHardwareStatus,getAssist:()=>assistView,getPresentation:()=>presentation,getPaint:()=>componentPaint?.stats,getWheelFace:()=>({...wheelFaceStats,photo:{...wheelFaceStats.photo},lights:{...wheelFaceStats.lights},dashboard:window.DashRenderer?.getPerformance?.()}),getDisplay:()=>displayFrame?{...displayFrame}:null,renderTest:at=>{if(qa){prepareScene(at??performance.now());render();}},paintTest:()=>{if(qa)render();},setTestState:testState};
+window.overlayDiagnostics={get controls(){return controls;},get encoders(){return encoders;},getPerformance,getGBall:()=>gBallView,resetGPeak:()=>{if(!gBallModel)return {ok:false,error:'G 力模型尚未就绪'};gBallModel.clearPeak();const now=performance.now();gBallView=gBallModel.view(now);queueScene(now);return {ok:true};},getUi:()=>({...uiInfo}),getState:()=>state,getHardwareStatus,getAssist:()=>assistView,getPresentation:()=>presentation,getPaint:()=>componentPaint?.stats,getWheelFace:()=>({...wheelFaceStats,photo:{...wheelFaceStats.photo},lights:{...wheelFaceStats.lights},dashboard:window.DashRenderer?.getPerformance?.()}),getDisplay:()=>displayFrame?{...displayFrame}:null,renderTest:at=>{if(qa){prepareScene(at??performance.now());render();}},paintTest:()=>{if(qa)render();},setTestState:testState};

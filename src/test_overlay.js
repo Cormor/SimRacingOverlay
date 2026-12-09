@@ -131,3 +131,18 @@ assert.equal(vm.runInContext('shiftLightColors({available:true,rpm:6500,shiftLig
 assert.equal(vm.runInContext('shiftLightColors({available:true,rpm:6500},1000)',sandbox),null,'unknown thresholds are not fabricated');
 assert.notEqual(vm.runInContext('shiftLightColors({available:true,rpm:7200,shiftLights:{indicator:1,blinkRpm:7100}},1000).colors[0]',sandbox),vm.runInContext('shiftLightColors({available:true,rpm:7200,shiftLights:{indicator:1,blinkRpm:7100}},1100).colors[0]',sandbox),'reported shift blink follows presentation time');
 console.log('PASS: native shift indicator, real zero/OFF, optional RPM fallback, unknown thresholds and blink timing.');
+
+// The displayed line must depend only on confirmed peak directions. Returning
+// to the centre or an instantaneous spike can change the dot independently.
+function peakDrawing(outline,trail){
+ calls.length=0;
+ sandbox.gFixture={scale:1.2,peakOutline:outline,current:null,trail};
+ vm.runInContext('drawGBall(gFixture)',sandbox);
+ return calls.filter(call=>['line','move','stroke'].includes(call.kind));
+}
+const observedPeaks=[{x:0,y:-.7},{x:.5,y:0},{x:-.8,y:0}];
+const withoutTrail=peakDrawing(observedPeaks,[]);
+const collisionTrail=[{lateral:0,longitudinal:-.7},{lateral:8,longitudinal:0},{lateral:.1,longitudinal:0}];
+assert.deepEqual(peakDrawing(observedPeaks,collisionTrail),withoutTrail);
+assert.notDeepEqual(peakDrawing([],collisionTrail),withoutTrail);
+assert.deepEqual(peakDrawing([],collisionTrail),peakDrawing([],[]));

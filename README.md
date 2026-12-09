@@ -2,7 +2,12 @@
 
 适用于 Windows 的赛车遥测叠加层。实时显示方向盘、踏板、车速、挡位和转速，也可按游戏提供的数据显示四轮滑移、转向趋势、辅助状态和 G 力。HUD 可以显示在桌面上，也可以作为 OBS 浏览器源使用。
 
-[下载最新 Windows Setup](https://github.com/Cormor/SimRacingOverlay/releases/latest) · [版本记录](CHANGELOG.md) · [安装说明](docs/INSTALL.md)
+[下载发布版本（GitHub Releases）](https://github.com/Cormor/SimRacingOverlay/releases) · [模块级 UE 规范（`docs/ue/`）](docs/ue/README.md) · [版本记录](CHANGELOG.md) · [安装与交付说明](docs/INSTALL.md)
+
+## 1.9.2 更新
+
+- **原生 WebView2 单文件宿主完整重构（`native-v2`）**。以官方 `WebView2LoaderStatic.lib` 与系统 UCRT 静态构建单文件 `SimRacingOverlay.exe`（完整版约 2.67 MiB，去除轮盘/收款码约 1.03 MiB），内嵌采集服务、FH6 旁路、OpenXR 图层与 `--vr-host` 模式；兼容用户目录联接与 Compact OS，支持 WebView2/Bridge 崩溃自愈、无 30s 死超时的常理化 UAC 授权、空闲断流下载、OpenXR 稳定目录热替换，以及 OBS/SimHub 共享目录直连唤醒。 [运行架构](docs/ARCHITECTURE.md) · [构建说明](docs/BUILD.md)
+- **驾驶算法、G 球与组件体验升级**。修复 iRacing 横向裕度条断链、反打救车门控与高下压力量程封顶；新增高低 G 动态自适应非线性 G 球与星芒折面峰值轮廓、推头/甩尾迟滞与三档灵敏度、组件 12 逻辑组聚合与双版算法说明、DirectInput 每轴「反向」开关与静止态按需 RAF 休眠。 [核心驾驶算法 UE](docs/ue/driving-algorithms.md)
 
 ## 1.8.1 更新
 
@@ -16,10 +21,12 @@
 
 ## 安装与使用
 
-1. 在 GitHub Release 的附件中下载 `SimRacingOverlay-<版本>-Setup.exe`。安装包包含所需运行环境，支持离线安装，可选安装目录。
-2. 从 Windows 开始菜单启动 **SimRacingOverlay**。单击托盘图标可打开管理窗口，右键菜单可显示或隐藏 HUD、编辑布局或退出叠加程序。关闭管理窗口后，HUD 和采集服务继续运行。
-3. 在「设备输入」里确认方向盘和踏板读数。需要绑定时，学习对应的轴，采用后保存设备设置。方向盘、踏板和手刹可以来自不同的 DirectInput 设备。
-4. 按默认快捷键 **Ctrl+Alt+M** 进入或完成布局编辑。拖动、缩放或旋转组件，可按需调整显示器、显隐和透明度。「显示与连接」可修改或取消布局编辑、HUD 显隐和重置 G 峰值的快捷键，也可复制 OBS 浏览器源地址。
+1. 在 [GitHub Releases](https://github.com/Cormor/SimRacingOverlay/releases) 选择所需交付形态：
+   - **Windows 正式安装版**（`SimRacingOverlay-<版本>-Setup.exe`）：包含离线运行环境，双击可选安装目录并在开始菜单创建 **SimRacingOverlay** 入口（截至当前正式签发安装版以 Releases 中含 `Setup.exe` 及签名清单的版本为准）；
+   - **原生 WebView2 单文件免安装版（`native-v2`）**：仓内 `native-v2\build.bat` 可直接从源码编译单文件 `SimRacingOverlay.exe`（含全量盘面与收款码约 2.67 MiB；去除盘面与收款码约 1.03 MiB，零第三方 VC++ 运行库依赖，通过官方 `WebView2LoaderStatic.lib` 调用 Windows 10/11 系统 WebView2 运行时）。在发布附带正式签名清单的版本前，旧安装版的应用内更新器不会自动升级至该单文件形态。
+2. 启动后默认打开管理窗口，日常也可通过系统托盘单击打开管理窗口，右键菜单控制 HUD 显隐、布局编辑或退出叠加程序。关闭管理窗口后，HUD 和采集服务继续在后台运行。
+3. 在「设备输入」里确认方向盘、踏板与手刹读数；需要绑定时可学习对应轴行程，并按轴勾选「反向」修正极性，采用后点击保存设备设置。方向盘、踏板和手刹可以来自不同的 DirectInput 设备。
+4. 按默认快捷键 **Ctrl+Alt+M** 进入或完成布局编辑。拖动、右下角等比缩放或旋转组件，可按需调整显示器、显隐和透明度。「显示与连接」可修改或取消布局编辑、HUD 显隐和重置 G 峰值的快捷键，也可配置 VR、Forza Horizon 6 与复制 OBS 浏览器源地址。
 
 安装版和便携版共用 `%USERPROFILE%\.lixing\SimRacingOverlay`。首次使用共享目录时，旧设置、校准、布局、盘面和组件会迁入，已有共享配置优先。使用中的桌面 HUD 和 OBS 输出可独立显示。 [Windows 安装说明](docs/INSTALL.md)
 
@@ -109,8 +116,10 @@
 
 ## 需求与设计文档
 
-[运行架构](docs/ARCHITECTURE.md) · [管理窗口任务与交互（D4）](docs/UX-D4.md) · [UI 设计依据](docs/UI-BASIS.md) · [托盘与窗口交互](docs/WINDOW-INTERACTION.md)
+所有功能模块的需求、用户体验（UE）、交互与对外契约已统一归口至 [`docs/ue/`](docs/ue/README.md)：
 
-[构建说明](docs/BUILD.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
+- **总索引**：[docs/ue/README.md](docs/ue/README.md)
+- **模块 UE**：[概览与布局编辑](docs/ue/overview-and-layout.md) · [组件样式管理](docs/ue/component-styles.md) · [方向盘盘面与按键](docs/ue/wheel-and-inputs.md) · [设备输入与显示连接](docs/ue/devices-and-connections.md) · [版本更新与支持开发](docs/ue/updates-and-support.md) · [窗口、托盘与无边框交互](docs/ue/window-and-tray.md) · [核心驾驶算法](docs/ue/driving-algorithms.md) · [遥测与渲染](docs/ue/telemetry-and-render.md)
+- **项目现行说明与专题参考**：[运行架构](docs/ARCHITECTURE.md) · [安装与交付说明](docs/INSTALL.md) · [构建与验收](docs/BUILD.md) · [UI 设计依据](docs/UI-BASIS.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
 自研部分采用 **Non-Commercial Source-Available License 1.0**，允许个人非商业使用，商业使用须获得授权；这不是 OSI 开源许可证。 [许可证](LICENSE) · [商业授权](COMMERCIAL-LICENSE.md)

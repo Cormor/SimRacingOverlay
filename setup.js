@@ -19,7 +19,7 @@ function refreshActions(){
 function bindingLabel(value){
  if(!value)return '自动／游戏输入';
  const device=(state.devices||[]).find(item=>item.id===value.deviceId);
- return (device?.name?device.name+' · ':'')+value.axis+' · '+value.min+'–'+value.max;
+ return (device?.name?device.name+' · ':'')+value.axis+' · '+value.min+'–'+value.max+(value.invert?' · 已反向':'');
 }
 function refreshLabels(){
  for(const k in names){
@@ -29,13 +29,14 @@ function refreshLabels(){
   $('#start-'+k).textContent=sampling?'采样中':'开始学习';$('#start-'+k).disabled=!loaded||!!learning||buttonLearning;
   $('#adopt-'+k).hidden=!sampling;$('#cancel-'+k).hidden=!sampling;$('#meter-'+k).hidden=!sampling;$('#sample-'+k).hidden=!sampling;$('#old-'+k).hidden=!sampling;
   $('#clear-'+k).disabled=!loaded||!!learning||buttonLearning||!draft;
+  const inv=$('#invert-'+k);if(inv){inv.checked=!!draft?.invert;inv.disabled=!loaded||!!learning||buttonLearning||!draft;}
   text('#old-'+k,sampling?'采用前保留原绑定，采用后仍需保存。':'');
  }
  refreshActions();
 }
 for(const[k,label]of Object.entries(names)){
  const row=document.createElement('div');row.className='axis-row';row.id='axis-'+k;
- row.innerHTML='<div class="axis-heading"><h3>'+label+'</h3><p><span class="binding-kind">已保存</span><output id="value-'+k+'">正在读取…</output></p><p id="pending-'+k+'" class="pending-binding" hidden><span class="binding-kind">待保存</span><output id="draft-'+k+'"></output></p></div><div class="axis-actions"><button class="lx-button" id="start-'+k+'" data-start="'+k+'">开始学习</button><button class="lx-button" id="adopt-'+k+'" data-adopt="'+k+'" hidden>采用</button><button class="lx-button" id="cancel-'+k+'" data-cancel="'+k+'" hidden>取消</button><button class="lx-button" id="clear-'+k+'" data-clear="'+k+'">恢复自动</button></div><p class="axis-learning-note" id="old-'+k+'" hidden></p><output class="axis-sample" id="sample-'+k+'" aria-live="off" hidden></output><div class="lx-progress axis-meter" role="progressbar" id="meter-'+k+'" aria-label="'+label+'采样行程" hidden><span></span></div>';
+ row.innerHTML='<div class="axis-heading"><h3>'+label+'</h3><p><span class="binding-kind">已保存</span><output id="value-'+k+'">正在读取…</output></p><p id="pending-'+k+'" class="pending-binding" hidden><span class="binding-kind">待保存</span><output id="draft-'+k+'"></output></p></div><div class="axis-actions"><label class="axis-invert"><input type="checkbox" id="invert-'+k+'" data-invert="'+k+'" disabled><span>反向</span></label><button class="lx-button" id="start-'+k+'" data-start="'+k+'">开始学习</button><button class="lx-button" id="adopt-'+k+'" data-adopt="'+k+'" hidden>采用</button><button class="lx-button" id="cancel-'+k+'" data-cancel="'+k+'" hidden>取消</button><button class="lx-button" id="clear-'+k+'" data-clear="'+k+'">恢复自动</button></div><p class="axis-learning-note" id="old-'+k+'" hidden></p><output class="axis-sample" id="sample-'+k+'" aria-live="off" hidden></output><div class="lx-progress axis-meter" role="progressbar" id="meter-'+k+'" aria-label="'+label+'采样行程" hidden><span></span></div>';
  $('#axes').append(row);
 }
 let slot='0';new LX.Select($('#slotSelect'),{label:'通用按键位置（旧版）',options:Array.from({length:18},(_,i)=>({value:String(i),label:'位置 '+(i+1)})),value:'0',onChange:value=>{slot=value;showButton();}});
@@ -54,6 +55,13 @@ $('#axes').onclick=e=>{
  const samples={};for(const d of state.devices||[])for(const[a,v]of Object.entries(d.axes||{}))if(Number.isFinite(v))samples[d.id+':'+a]={deviceId:d.id,productId:d.productId,axis:a,min:v,max:v,rest:v,last:v};
  learning={key:start,samples};refreshLabels();text('#sample-'+start,'等待有效行程');UIControls.setProgress($('#meter-'+start),0);message('只操作'+names[start]+'到实际两端，然后采用；取消保留原绑定。');
 };
+$('#axes').onchange=e=>{
+ const key=e.target.dataset?.invert;
+ if(!key||!loaded||learning||buttonLearning||!bindings[key])return;
+ bindings[key]={...bindings[key],invert:e.target.checked};
+ refreshLabels();
+ message('已更新'+names[key]+'方向设置；请保存设备设置');
+};
 $('#learnButton').onclick=()=>{if(!loaded||learning||buttonLearning)return;buttonLearning=true;previousButtons=(state.devices||[]).flatMap(d=>(d.buttons||[]).map(b=>d.id+':'+b));$('#cancelButton').hidden=false;refreshLabels();message('请按方向盘上的一个按钮');};
 $('#cancelButton').onclick=()=>{buttonLearning=false;$('#cancelButton').hidden=true;refreshLabels();message('已取消按键学习，原映射保留');};
 $('#clearButton').onclick=()=>{if(!loaded||learning||buttonLearning)return;cfg.buttonMap??=[];cfg.buttonMap[Number(slot)]=null;showButton();refreshActions();message('此通用位置已清除；请保存设备设置');};
@@ -63,7 +71,7 @@ $('#range').addEventListener('input',updateDeviceDraft);
 $('#save').onclick=async()=>{
  if(saving||disposed||!loaded)return;
  let submitted=null,confirmed=false,request=null,timer=null;
- try{if(learning)throw Error('请先采用或取消当前轴学习');if(buttonLearning)throw Error('请先完成或取消按键学习');if(bindings.handbrake2&&!bindings.handbrake)throw Error('第二手刹需要同时保留第一手刹绑定');const value=data();if(!Number.isFinite(value.steeringRange)||value.steeringRange<180||value.steeringRange>2520)throw Error('总转向角应为180–2520度');
+ try{if(learning)throw Error('请先采用或取消当前轴学习');if(buttonLearning)throw Error('请先完成或取消按键学习');if(!configToken)throw Error('尚未连接本机输入服务，请等待设备连接后再保存');if(bindings.handbrake2&&!bindings.handbrake)throw Error('第二手刹需要同时保留第一手刹绑定');const value=data();if(!Number.isFinite(value.steeringRange)||value.steeringRange<180||value.steeringRange>2520)throw Error('总转向角应为180–2520度');
   submitted=JSON.stringify(value);request=new AbortController();saveRequest=request;saving=true;refreshActions();message('正在保存设备设置…');timer=setTimeout(()=>request.abort(),10000);
   const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json','X-Overlay-Token':configToken},body:submitted,signal:request.signal});
   if(!r.ok){let detail;try{detail=(await r.json()).error;}catch{}confirmed=true;throw Error(detail||'保存失败：'+r.status);}
@@ -114,7 +122,7 @@ function setActive(value){
  else{resumeButtons=buttonLearning;if(!loaded)void loadConfig();watchDevices();}
 }
 function showLiveInput(){
- const hardware=state.hardware,fresh=hardware&&Number.isFinite(hardware.ageMs)&&Number.isFinite(hardware.validForMs)&&hardware.ageMs>=0&&hardware.ageMs<hardware.validForMs,devices=fresh?(state.devices||[]):[];
+ const hardware=state.hardware,fresh=hardware&&!hardware.error&&Number.isFinite(hardware.ageMs)&&Number.isFinite(hardware.validForMs)&&hardware.ageMs>=0&&hardware.ageMs<hardware.validForMs,devices=fresh?(state.devices||[]):[];
  $('#devices').dataset.tone=fresh&&devices.length?'success':'info';
  text('#devices',!hardware?'正在读取设备…':!fresh?'设备状态暂不可用':devices.length?devices.length+' 个输入设备 · '+devices.map(item=>item.name).filter(Boolean).join(' · '):'未检测到输入设备');
  for(const [key,field,unit]of [['steering','angle','°'],['throttle','throttle','%'],['brake','brake','%'],['handbrake','handbrake','%']]){

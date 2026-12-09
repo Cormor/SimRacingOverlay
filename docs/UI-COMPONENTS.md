@@ -5,7 +5,7 @@
 ## 依据、单位与复用
 
 - 公司 `SoftwareCompany/design/README.md` 的“所有控件与样式先定义”及 `tokens.json` v2。共享定义直接复用，以下明确本项目映射与差异。
-- 通用形态与交互引用公司 `design/components.md/css` v1.1。本项目C01–28为公共组件的实例映射和业务扩展，通用缺口回到共享库补齐，不把Racing专属名称或算法塞进公共库。其他项目按需复用。理论及适用条件见 [UI-BASIS.md](UI-BASIS.md)。共享材质v1.0撤回；现行材质为公司materials2.3连续柔光边环，浅色采用tokens2.1.0清亮白金。
+- 通用形态与交互直接依赖随仓固定版本 `src/vendor/lixing-components/`（`LixingComponents` 0.3.0 离线 Web 工件，含 `tokens.css`、`components.css`、`components.js`、`motion.js`、`NOTICE.txt`、`release.json`，打包前由 `tools/package-app.py` 校验文件 SHA-256）。本项目不复制公共控件或手写替代品，通用缺口回到共享库补齐，不把 Racing 专属名称或算法塞进公共库。理论及适用条件见 [UI-BASIS.md](UI-BASIS.md)。共享材质 v1.0 撤回；现行材质为公司 materials 2.3 连续柔光边环，浅色采用 tokens 2.1.0 清亮白金。
 - 几何统一为CSS px／屏幕DIP；DPI只影响物理画布。布局坐标、旋转与缩放继续使用本仓 `layout.js` v3，不因管理窗改变模型。
 - 交互控件通用热区44px；窗口控制另选48×44px，属于本项目自绘桌面标题栏选择，不宣称Windows强制此数值。全部标题栏按钮明确 `no-drag`。
 - 图标统一线性SVG，20px画框、1.5px描边；窗口控制16px图形。不能用“— □ ×”文字串代替按钮设计。
@@ -78,7 +78,7 @@ S18托盘方向盘：复用公司 `design/icons/steering-wheel/` 1.0 几何及 1
 | decel | 实际纵向减速度g；无有效输出不补零 |
 | handbrake | 实际手刹输入及百分比；无触发隐藏 |
 | statuses | ABS／TC／ESC实际介入，不用设置值顶替；原显示时效 |
-| gBall | 当前G、轨迹、峰值/包络和清峰入口；原计算、历史及时间含义 |
+| gBall | 当前 G、历史方向峰值外轮廓和清峰入口；原计算、历史及时间含义 |
 | flags | iRacing专属旗语、优先级、名称和中文解释；无事件隐藏，编辑器仅有可选占位 |
 
 除标题栏、页面导航与纯显示挂接外，不修改模型、遥测、输入源选择、旧试验准备或算法基线；管理窗不得初始化第二套 `index.html` 计算链。

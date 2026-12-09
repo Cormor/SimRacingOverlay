@@ -415,9 +415,35 @@ static class NativeUdpTelemetry {
   forwardedHorizon=new HorizonPacketStream(horizonForwardPort);
   new Thread(ListenForward){IsBackground=true,Name="Horizon UDP forward receiver"}.Start();
  }
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle file,StringBuilder path,uint capacity,uint flags);
+ static string CanonicalPath(string path){
+  if(string.IsNullOrWhiteSpace(path))return "";
+  string full=Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+  try{
+   if(File.Exists(full)||Directory.Exists(full)){
+    using(var h=CreateFileW(full,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)){
+     if(!h.IsInvalid){
+      var sb=new StringBuilder(512);
+      uint n=GetFinalPathNameByHandleW(h,sb,(uint)sb.Capacity,0);
+      if(n>=sb.Capacity){sb.Capacity=(int)n+1;n=GetFinalPathNameByHandleW(h,sb,(uint)sb.Capacity,0);}
+      if(n>0&&n<sb.Capacity){
+       string s=sb.ToString();
+       if(s.StartsWith(@"\\?\UNC\",StringComparison.OrdinalIgnoreCase))s=@"\\"+s.Substring(8);
+       else if(s.StartsWith(@"\\?\",StringComparison.Ordinal))s=s.Substring(4);
+       return s.TrimEnd(Path.DirectorySeparatorChar);
+      }
+     }
+    }
+   }
+  }catch{}
+  return full;
+ }
  static string CopyPipeName(){
   using(var sha=System.Security.Cryptography.SHA256.Create()){
-   string root=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..")).TrimEnd(Path.DirectorySeparatorChar).ToUpperInvariant();
+   string root=CanonicalPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..")).ToUpperInvariant();
    return "SimRacingOverlay-HorizonInput-"+BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(root)),0,12).Replace("-","");
   }
  }
@@ -428,8 +454,9 @@ static class NativeUdpTelemetry {
   if(process==IntPtr.Zero)return false;
   try{
    var actual=new StringBuilder(2048);int capacity=actual.Capacity;
-   return QueryFullProcessImageName(process,0,actual,ref capacity)&&
-    string.Equals(actual.ToString(),Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"SimRacingHorizonLocalCopy.exe"),StringComparison.OrdinalIgnoreCase);
+   if(!QueryFullProcessImageName(process,0,actual,ref capacity))return false;
+   string expected=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"SimRacingHorizonLocalCopy.exe");
+   return string.Equals(CanonicalPath(actual.ToString()),CanonicalPath(expected),StringComparison.OrdinalIgnoreCase);
   }finally{CloseHandle(process);}
  }
  static bool ReadExactly(Stream source,byte[] buffer){
@@ -442,7 +469,8 @@ static class NativeUdpTelemetry {
  }
  static void ListenCopy(){
   var access=new PipeSecurity();
-  using(var owner=WindowsIdentity.GetCurrent())access.SetAccessRule(new PipeAccessRule(owner.User,PipeAccessRights.FullControl,AccessControlType.Allow));
+  using(var owner=WindowsIdentity.GetCurrent())access.AddAccessRule(new PipeAccessRule(owner.User,PipeAccessRights.FullControl,AccessControlType.Allow));
+  access.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null),PipeAccessRights.ReadWrite,AccessControlType.Allow));
   string name=CopyPipeName();
   while(true){
    try{
