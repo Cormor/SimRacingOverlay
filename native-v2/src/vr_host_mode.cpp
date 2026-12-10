@@ -25,12 +25,24 @@ namespace sro {
 namespace {
 
 void SendVrStatus(const char* value) {
+    static WinLock s_stdoutMu;
+    WinGuard lk(s_stdoutMu);
     HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
     if (hOut && hOut != INVALID_HANDLE_VALUE) {
         std::string line = std::string(value) + "\n";
         DWORD w = 0;
         WriteFile(hOut, line.data(), static_cast<DWORD>(line.size()), &w, nullptr);
     }
+}
+
+void EmitSteamStatus(const char* value) {
+    if (!value || !*value) return;
+    static WinLock s_steamStatusMu;
+    static std::string s_lastSteamStatus;
+    WinGuard lk(s_steamStatusMu);
+    if (s_lastSteamStatus == value) return;
+    s_lastSteamStatus = value;
+    SendVrStatus(value);
 }
 
 using SteamAlphaTable = std::array<std::array<uint8_t, 256>, 256>;
@@ -250,7 +262,7 @@ class SteamOverlayHost {
         if (!shown) return true;
         if (overlay->HideOverlay(handle) != vr::VROverlayError_None) return false;
         shown = false;
-        SendVrStatus("steam-ready");
+        EmitSteamStatus("steam-ready");
         return true;
     }
 
@@ -311,7 +323,7 @@ public:
             failure = "steam-device-failed";
             return false;
         }
-        SendVrStatus("steam-ready");
+        EmitSteamStatus("steam-ready");
         return true;
     }
 
@@ -353,7 +365,7 @@ public:
         if (!shown) {
             if (overlay->ShowOverlay(handle) != vr::VROverlayError_None) return false;
             shown = true;
-            SendVrStatus("steam-submitted");
+            EmitSteamStatus("steam-submitted");
         }
         return true;
     }
@@ -376,13 +388,12 @@ class LegacyOpenXrPub {
     ULONGLONG retryAt = 0;
     bool reported = false;
 
-    void report(bool present) {
-        if (reported == present) return;
-        reported = present;
-        SendVrStatus(present ? "openxr-legacy" : "openxr-ready");
+public:
+    static bool ProbeMappingPresent() {
+        const Handle mapping(OpenFileMappingW(FILE_MAP_WRITE, FALSE, MappingName));
+        return static_cast<bool>(mapping);
     }
 
-public:
     ~LegacyOpenXrPub() {
         if (!reported) return;
         const Handle mutex(OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, MutexName));
@@ -394,19 +405,19 @@ public:
         UnmapViewOfFile(shared);
     }
 
-    void publish(const Frame& frame) {
+    bool publish(const Frame& frame) {
         const auto now = GetTickCount64();
-        if (now < retryAt) return;
+        if (now < retryAt) return reported;
         const Handle mapping(OpenFileMappingW(FILE_MAP_WRITE, FALSE, MappingName));
         if (!mapping) {
-            if (GetLastError() == ERROR_FILE_NOT_FOUND) report(false);
+            if (GetLastError() == ERROR_FILE_NOT_FOUND) reported = false;
             retryAt = now + 500;
-            return;
+            return reported;
         }
         const Handle mutex(OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, MutexName));
-        if (!mutex) return;
+        if (!mutex) return reported;
         const auto shared = static_cast<LegacyFrame*>(MapViewOfFile(mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof(LegacyFrame)));
-        if (!shared) return;
+        if (!shared) return reported;
         bool published = false;
         {
             const Lock hold(mutex.get());
@@ -426,7 +437,8 @@ public:
             }
         }
         UnmapViewOfFile(shared);
-        if (published) report(true);
+        if (published) reported = true;
+        return reported;
     }
 };
 
@@ -455,33 +467,121 @@ int RunVrHostMode(const char* modeStr) {
     if (!shared) return 3;
 
     std::atomic<bool> running{true};
+    const Handle stopEv(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     HANDLE steamThread = nullptr;
+    HANDLE openXrThread = nullptr;
+    Handle consumerMapping;
+    Handle wakeEv;
+    ConsumerState* consumerShared = nullptr;
+
+    // Single mutex-protected OpenXR phase aggregator (eliminates races between v2 beacon and legacy v1 mapping)
+    struct OpenXrPhaseState {
+        WinLock mu;
+        bool v2Active = false;
+        bool legacyActive = false;
+        std::string lastPhase;
+    } openXrState;
+
+    auto updateOpenXrPhase = [&](bool updateV2, bool v2Val, bool updateLegacy, bool legacyVal) {
+        std::string nextPhase;
+        bool transitionedToIdle = false;
+        {
+            WinGuard lk(openXrState.mu);
+            bool prevActive = openXrState.v2Active || openXrState.legacyActive;
+            if (updateV2) openXrState.v2Active = v2Val;
+            if (updateLegacy) openXrState.legacyActive = legacyVal;
+            bool curActive = openXrState.v2Active || openXrState.legacyActive;
+            if (openXrState.v2Active) nextPhase = "openxr-active";
+            else if (openXrState.legacyActive) nextPhase = "openxr-legacy";
+            else nextPhase = "openxr-ready";
+            if (nextPhase == openXrState.lastPhase) return;
+            transitionedToIdle = (prevActive && !curActive);
+            openXrState.lastPhase = nextPhase;
+        }
+        if (transitionedToIdle) {
+            DWORD wr = WaitForSingleObject(mutex.get(), 100);
+            if (wr == WAIT_OBJECT_0 || wr == WAIT_ABANDONED) {
+                shared->heartbeat = 0;
+                ReleaseMutex(mutex.get());
+            }
+        }
+        SendVrStatus(nextPhase.c_str());
+    };
+
     if (steam) {
-        steamThread = StartWinThread([&running] {
+        steamThread = StartWinThread([&running, hStop = stopEv.get()] {
             auto reader = std::make_unique<Reader>();
             std::unique_ptr<SteamOverlayHost> overlay;
             ULONGLONG retry = 0;
             while (running) {
                 const auto now = GetTickCount64();
                 const Frame* frame = reader->read(SteamVR) ? &reader->local : nullptr;
-                if (!overlay && frame && now >= retry) {
+                // Probe SteamVR independently (VRApplication_Background never launches SteamVR)
+                // so a running SteamVR consumer wakes the desktop HUD without requiring a pre-existing frame.
+                if (!overlay && now >= retry) {
                     overlay = std::make_unique<SteamOverlayHost>();
                     if (!overlay->connect()) {
-                        SendVrStatus(overlay->error());
+                        EmitSteamStatus(overlay->error());
                         overlay.reset();
-                        retry = now + 1200;
+                        retry = now + 1500;
                     }
                 }
                 if (overlay && !overlay->update(frame)) {
-                    SendVrStatus(overlay->error());
+                    EmitSteamStatus(overlay->error());
                     overlay.reset();
-                    retry = now + 1200;
+                    retry = now + 1500;
                 }
-                Sleep(15);
+                DWORD waitMs = overlay ? 15u : 1500u;
+                if (hStop) {
+                    if (WaitForSingleObject(hStop, waitMs) == WAIT_OBJECT_0) break;
+                } else {
+                    Sleep(waitMs);
+                }
             }
         });
     } else {
-        SendVrStatus("openxr-ready");
+        consumerMapping.reset(CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                                 sizeof(ConsumerState), OpenXrConsumerMapping));
+        const DWORD mapErr = GetLastError();
+        if (consumerMapping) {
+            consumerShared = static_cast<ConsumerState*>(
+                MapViewOfFile(consumerMapping.get(), FILE_MAP_WRITE, 0, 0, sizeof(ConsumerState)));
+            // NEVER zero if ERROR_ALREADY_EXISTS (an OpenXR game may already be pulsing it!)
+            if (consumerShared && mapErr != ERROR_ALREADY_EXISTS) {
+                std::memset(consumerShared, 0, sizeof(ConsumerState));
+            }
+        }
+        wakeEv.reset(CreateEventW(nullptr, FALSE, FALSE, OpenXrWakeEvent));
+
+        auto checkV2Active = [&]() -> bool {
+            if (!consumerShared) return false;
+            const LONG64 ts = InterlockedCompareExchange64(&consumerShared->lastActiveMs, 0, 0);
+            if (ts <= 0) return false;
+            const ULONGLONG now = GetTickCount64();
+            const ULONGLONG last = static_cast<ULONGLONG>(ts);
+            return now >= last && (now - last) <= ConsumerLeaseMs;
+        };
+        const bool initV2 = checkV2Active();
+        const bool initLegacy = LegacyOpenXrPub::ProbeMappingPresent();
+        updateOpenXrPhase(true, initV2, true, initLegacy);
+
+        openXrThread = StartWinThread([&running, hStop = stopEv.get(), hWake = wakeEv.get(), &checkV2Active, &updateOpenXrPhase] {
+            while (running) {
+                const bool v2 = checkV2Active();
+                const bool leg = LegacyOpenXrPub::ProbeMappingPresent();
+                updateOpenXrPhase(true, v2, true, leg);
+                const DWORD waitMs = v2 ? 500u : 1500u;
+                if (hStop && hWake) {
+                    HANDLE hs[2] = {hStop, hWake};
+                    DWORD wr = WaitForMultipleObjects(2, hs, FALSE, waitMs);
+                    if (wr == WAIT_OBJECT_0) break;
+                } else if (hStop) {
+                    if (WaitForSingleObject(hStop, waitMs) == WAIT_OBJECT_0) break;
+                } else {
+                    Sleep(waitMs);
+                }
+            }
+        });
     }
 
     auto incoming = std::make_unique<Frame>();
@@ -491,7 +591,10 @@ int RunVrHostMode(const char* modeStr) {
     while (ReadStdinExact(&incoming->header, sizeof(Header))) {
         if (!Valid(incoming->header) || incoming->header.mode != mode) break;
         if (incoming->header.bytes && !ReadStdinExact(incoming->pixels.data(), PixelBytes)) break;
-        if (!steam) legacy.publish(*incoming);
+        if (!steam) {
+            const bool legActive = legacy.publish(*incoming);
+            updateOpenXrPhase(false, false, true, legActive);
+        }
         const Lock lock(mutex.get());
         if (!lock) continue;
         if (incoming->header.lease == 1) {
@@ -505,14 +608,23 @@ int RunVrHostMode(const char* modeStr) {
         if (hasFrame) shared->pixels = incoming->pixels;
     }
     {
-        const Lock lock(mutex.get());
-        if (lock) shared->heartbeat = 0;
+        DWORD wr = WaitForSingleObject(mutex.get(), 100);
+        if (wr == WAIT_OBJECT_0 || wr == WAIT_ABANDONED) {
+            shared->heartbeat = 0;
+            ReleaseMutex(mutex.get());
+        }
     }
     running = false;
+    if (stopEv) SetEvent(stopEv.get());
     if (steamThread) {
         WaitForSingleObject(steamThread, 3000);
         CloseHandle(steamThread);
     }
+    if (openXrThread) {
+        WaitForSingleObject(openXrThread, 3000);
+        CloseHandle(openXrThread);
+    }
+    if (consumerShared) UnmapViewOfFile(consumerShared);
     UnmapViewOfFile(shared);
     return 0;
 }

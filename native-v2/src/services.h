@@ -201,6 +201,7 @@ public:
     bool submitFrame(int epoch, const uint8_t* pixels, size_t len);
     void pause();
     int demandEpoch() const;  // -1 when no demand
+    bool isConsumerActive() const;
     Json stateJson() const;
     bool isInstalled() const;
 
@@ -230,6 +231,7 @@ private:
     bool disposed_ = false;
     bool closing_ = false;
     bool reconcileNeeded_ = false;
+    bool consumerActive_ = false;
 
     HANDLE hProcess_ = nullptr;
     HANDLE hStdinWrite_ = nullptr;

@@ -71,6 +71,14 @@ constexpr UINT_PTR TIMER_UPDATE_PERIODIC = 5;
 constexpr UINT_PTR TIMER_ASYNC_GC = 6;
 constexpr UINT_PTR TIMER_WHEEL_DEBOUNCE = 7;
 constexpr UINT_PTR TIMER_BRIDGE_WATCH = 8;
+constexpr UINT_PTR TIMER_IDLE_SUSPEND = 9;
+constexpr UINT_PTR TIMER_IDLE_ACK = 10;
+constexpr UINT_PTR TIMER_IDLE_DESTROY = 11;
+constexpr UINT_PTR TIMER_WV_DESTROY_TIMEOUT = 12;
+constexpr UINT_PTR TIMER_WV_WAKE_WATCHDOG = 13;
+constexpr UINT_PTR TIMER_WV_CREATE_RETRY = 14;
+constexpr UINT_PTR TIMER_MGR_CREATE_TIMEOUT = 15;
+constexpr UINT_PTR TIMER_IDLE_TRAY_POLL = 16;
 
 constexpr UINT ID_TRAY_OVERVIEW = 1001;
 constexpr UINT ID_TRAY_LAYOUT = 1002;
@@ -131,6 +139,37 @@ struct HudPresentation {
     bool previewOnly = false;
 };
 
+enum class WvState {
+    Cold,
+    Creating,
+    Active,
+    Suspending,
+    Suspended,
+    Destroying
+};
+
+const char* WvStateName(WvState s) {
+    switch (s) {
+        case WvState::Cold: return "cold";
+        case WvState::Creating: return "creating";
+        case WvState::Active: return "active";
+        case WvState::Suspending: return "suspending";
+        case WvState::Suspended: return "suspended";
+        case WvState::Destroying: return "destroying";
+    }
+    return "cold";
+}
+
+struct PendingWakeIntent {
+    bool wantManager = false;
+    std::string managerPage = "overview";
+    bool activate = true;
+    bool pendingResetGPeak = false;
+    bool dirtyLayout = false;
+    bool needReload = false;
+    std::set<std::string> dirtyWheelIds;
+};
+
 // ============================================================================
 // Global App State (owned by UI thread unless protected by mutex)
 // ============================================================================
@@ -143,6 +182,9 @@ HWND g_prevForegroundBeforeHud = nullptr;
 UINT g_wmTaskbarCreated = 0;
 
 bool g_testMode = false;
+bool g_testAllowAutoIdle = false;
+UINT g_idleSuspendMs = 3000;
+UINT g_idleDestroyMs = 60000;
 bool g_trayOnly = false;
 bool g_noActivate = false;
 bool g_openLayout = false;
@@ -174,7 +216,32 @@ ICoreWebView2Controller* g_hudCtrl = nullptr;
 ICoreWebView2* g_hudWv = nullptr;
 ICoreWebView2Controller* g_mgrCtrl = nullptr;
 ICoreWebView2* g_mgrWv = nullptr;
-bool g_hudNavigating = true;
+WvState g_wvState = WvState::Cold;
+bool g_wvNativeSuspended = false;
+bool g_trySuspendInFlight = false;
+uint64_t g_wvEpoch = 0;
+uint64_t g_suspendSeq = 0;
+bool g_hudPaused = false;
+bool g_hudCtrlVisible = false;
+bool g_hudNavigating = false;
+bool g_idleSuspendArmed = false;
+bool g_idleTrayPollArmed = false;
+int g_wvCreateFailures = 0;
+double g_nextWvCreateRetryMs = 0.0;
+bool g_wvMissingPrompted = false;
+bool g_mgrCreating = false;
+DWORD g_wvBrowserPid = 0;
+std::string g_hudPowerMode = "cold";
+
+ICoreWebView2Environment5* g_retiringEnv = nullptr;
+EventRegistrationToken g_retiringExitToken{};
+bool g_retiringHasToken = false;
+HANDLE g_retiringBrowserProc = nullptr;
+HANDLE g_retiringWaitObj = nullptr;
+uint64_t g_retiringEpoch = 0;
+bool g_wakeAfterDestroy = false;
+PendingWakeIntent g_pendingWake;
+std::atomic<bool> g_trayPollInFlight{false};
 std::atomic<bool> g_vrGateBlocked{true};
 std::atomic<bool> g_moduleOpBusy{false};
 std::atomic<uint64_t> g_navEpoch{0};
@@ -257,7 +324,9 @@ int64_t g_nextAsyncCallId = 1;
 std::map<int64_t, PendingAsyncCall> g_asyncCalls;
 
 void UpdateVrGate() {
-    g_vrGateBlocked.store(g_hudNavigating || g_directEditor.active || g_reference.active, std::memory_order_release);
+    bool blocked = g_quitting || g_wvState != WvState::Active || g_hudNavigating || g_hudPaused ||
+                   g_directEditor.active || g_reference.active;
+    g_vrGateBlocked.store(blocked, std::memory_order_release);
 }
 
 void PostUiTask(std::function<void()> fn) {
@@ -316,6 +385,21 @@ void ResolveAsyncCall(int64_t callId, bool ok, const Json& val);
 void CancelAsyncCalls(bool managerOnly);
 void GcExpiredAsyncCalls();
 void NavigateHud(const std::string& url);
+bool HudMessagingReady();
+bool HasHudRenderDemand();
+bool HasWebViewDemand();
+bool NeedNativeTrayPoll();
+void SyncNativeTrayPollTimer();
+void TrayPollTick();
+void ClearMgrCreating(bool triggerApply);
+void ResetWvCreateBackoff();
+void StartWebViewCreation(bool userInitiated);
+void HandleWebViewCreateFailure(uint64_t epoch, HRESULT hr);
+void HotWakeWebView();
+void PerformNativeSuspend(uint64_t seq);
+void BeginDestroyWebView();
+void FinishDestroyWebView(uint64_t ep);
+void CleanupRetiringWebView();
 
 // ============================================================================
 // Multi-display enumeration (Win32 native, zero powershell spawn!)
@@ -459,7 +543,7 @@ Json ComputeDesktopScene(const Json& s, const DisplayInfo& d) {
 }
 
 void PublishObsState() {
-    if (g_quitting || g_hudNavigating) return;
+    if (g_quitting || (g_hudWv && g_hudNavigating)) return;
     int w = g_obsStage.get("monitorPixelWidth").asInt(0);
     int h = g_obsStage.get("monitorPixelHeight").asInt(0);
     Json obs = Json::object();
@@ -517,7 +601,11 @@ void PublishLayoutChange() {
     g_observedLayout = std::move(contents);
     g_obsStage = parsed.get("stage").isObject() ? parsed.get("stage") : Json::object();
     PublishObsState();
-    if (g_hudWv && !g_hudNavigating) SendWebEvent(g_hudWv, "layout-change", Json(true));
+    if (HudMessagingReady()) {
+        SendWebEvent(g_hudWv, "layout-change", Json(true));
+    } else if (g_wvState != WvState::Cold && g_wvState != WvState::Destroying) {
+        g_pendingWake.dirtyLayout = true;
+    }
 }
 
 // ============================================================================
@@ -781,8 +869,10 @@ void NotifyWheelResourcesImmediate(const std::string& faceId) {
     g_recentWheelNotifyMs[faceId] = now;
     ++g_obsRevision;
     PublishObsState();
-    if (g_hudWv && !g_hudNavigating) {
+    if (HudMessagingReady()) {
         SendWebEvent(g_hudWv, "wheel-resources-change", Json::array({Json(faceId)}));
+    } else if (g_wvState != WvState::Cold && g_wvState != WvState::Destroying) {
+        g_pendingWake.dirtyWheelIds.insert(faceId);
     }
 }
 
@@ -818,8 +908,12 @@ void FlushPendingWheelResources() {
     }
     ++g_obsRevision;
     PublishObsState();
-    if (g_hudWv && !g_hudNavigating) {
+    if (HudMessagingReady()) {
         SendWebEvent(g_hudWv, "wheel-resources-change", arr);
+    } else if (g_wvState != WvState::Cold && g_wvState != WvState::Destroying) {
+        for (const auto& item : arr.a) {
+            if (item.isString() && !item.s.empty()) g_pendingWake.dirtyWheelIds.insert(item.s);
+        }
     }
 }
 
@@ -1138,8 +1232,84 @@ Json BuildStatusJson() {
     return out;
 }
 
+bool HudMessagingReady() {
+    return !g_quitting && g_wvState == WvState::Active && !g_hudNavigating && !g_hudPaused && g_hudWv != nullptr;
+}
+
+bool HasHudRenderDemand() {
+    return ComputeHudPresentation().windowShown || g_pendingWake.wantManager || g_mgrCreating;
+}
+
+bool HasWebViewDemand() {
+    return HasHudRenderDemand() || IsMgrAlive() || g_closeBusy || g_closingManager ||
+           g_minimizingManager || g_importDialogOpen.load(std::memory_order_acquire) ||
+           (g_testMode && !g_testAllowAutoIdle);
+}
+
+bool NeedNativeTrayPoll() {
+    return !g_quitting && !g_testMode && !HudMessagingReady();
+}
+
+void SyncNativeTrayPollTimer() {
+    if (!g_hudWnd || !IsWindow(g_hudWnd)) return;
+    bool need = NeedNativeTrayPoll();
+    if (need && !g_idleTrayPollArmed) {
+        g_idleTrayPollArmed = true;
+        SetTimer(g_hudWnd, TIMER_IDLE_TRAY_POLL, 1200, nullptr);
+        TrayPollTick();
+    } else if (!need && g_idleTrayPollArmed) {
+        g_idleTrayPollArmed = false;
+        KillTimer(g_hudWnd, TIMER_IDLE_TRAY_POLL);
+    }
+}
+
+void TrayPollTick() {
+    if (!NeedNativeTrayPoll()) return;
+    if (g_trayPollInFlight.exchange(true, std::memory_order_acq_rel)) return;
+    int port = g_bridgePort;
+    if (!SpawnDetachedThread([port] {
+            std::string body;
+            bool ok = HttpGetLocal(port, L"/state", body, 800);
+            Json report = Json::object();
+            bool valid = false;
+            if (ok) {
+                Json s;
+                if (JsonParser::parse(body, s) && s.isObject() && s.get("hardware").isObject()) {
+                    report["hardware"] = s.get("hardware");
+                    report["sourceTimestamp"] = s.get("timestamp");
+                    report["error"] = s.get("error").isString() ? s.get("error") : Json("");
+                    report["devices"] = s.get("devices").isArray() ? s.get("devices") : Json::array();
+                    valid = true;
+                }
+            }
+            g_trayPollInFlight.store(false, std::memory_order_release);
+            if (valid) {
+                PostUiTask([report = std::move(report)] {
+                    if (NeedNativeTrayPoll()) g_tray.acceptState(report);
+                });
+            }
+        })) {
+        g_trayPollInFlight.store(false, std::memory_order_release);
+    }
+}
+
+void ClearMgrCreating(bool triggerApply) {
+    bool was = g_mgrCreating;
+    g_mgrCreating = false;
+    if (g_hudWnd && IsWindow(g_hudWnd)) KillTimer(g_hudWnd, TIMER_MGR_CREATE_TIMEOUT);
+    if (was && triggerApply && !g_quitting) {
+        PostUiTask([] { ApplyAll(); });
+    }
+}
+
+void ResetWvCreateBackoff() {
+    g_wvCreateFailures = 0;
+    g_nextWvCreateRetryMs = 0.0;
+    if (g_hudWnd && IsWindow(g_hudWnd)) KillTimer(g_hudWnd, TIMER_WV_CREATE_RETRY);
+}
+
 void PublishVrDemand() {
-    if (g_hudNavigating || !g_hudWv) return;
+    if (!HudMessagingReady()) return;
     int epoch = (g_directEditor.active || g_reference.active) ? -1 : g_vrManager.demandEpoch();
     if (epoch == g_lastVrDemand) return;
     if (epoch < 0) g_vrManager.pause();
@@ -1157,7 +1327,7 @@ void PublishAll() {
             SendWebEvent(g_mgrWv, "manager-state", st);
         }
     }
-    if (g_hudWv) {
+    if (HudMessagingReady()) {
         auto ds = EnumerateDisplays();
         auto d = SelectedDisplay(ds);
         Json interaction = Json::object();
@@ -1181,7 +1351,12 @@ void PublishAll() {
 }
 
 void LoadHudIfNeeded(const DisplayInfo& d) {
-    if (g_quitting || !g_hudWv || IsMgrAlive()) return;
+    if (g_quitting || IsMgrAlive()) return;
+    if (g_wvState == WvState::Suspending || g_wvState == WvState::Suspended) {
+        if (g_loadedRevision != g_hudRevision) g_pendingWake.needReload = true;
+        return;
+    }
+    if ((g_wvState != WvState::Active && g_wvState != WvState::Creating) || !g_hudWv) return;
     if (g_loadedRevision == g_hudRevision) return;
     g_loadedRevision = g_hudRevision;
     g_reloadAttempts = 0;
@@ -1211,6 +1386,7 @@ void ApplyAll() {
     if (g_applying) { g_applyAgain = true; return; }
     g_applying = true;
 
+    // Stage 1: Display geometry, layout scene persistence, direct-editor shape (no HUD messages yet)
     auto ds = EnumerateDisplays();
     auto d = SelectedDisplay(ds);
     Json scene = ComputeDesktopScene(g_desktopSettings, d);
@@ -1229,41 +1405,140 @@ void ApplyAll() {
     }
 
     std::string sKey = scene.dump();
-    if (sKey != g_lastSceneKey) {
-        g_lastSceneKey = sKey;
+    bool sceneDirty = (sKey != g_lastSceneKey);
+    if (sceneDirty) {
         SaveSceneToLayout(scene);
-        if (!g_hudNavigating && g_hudWv) SendWebEvent(g_hudWv, "scene-change", scene);
-    }
-
-    int page = std::max(1, std::min(2, g_desktopSettings.get("page").asInt(1)));
-    if (page != g_lastPage) {
-        g_lastPage = page;
-        if (!g_hudNavigating && g_hudWv) SendWebEvent(g_hudWv, "ui-page", Json(page));
     }
 
     ReconcileDirectEditor(d);
     SetHudInputCapture(SceneInteractive());
     CommitHudShape(d);
 
+    // Stage 2: WebView2 lifecycle transitions -> LoadHudIfNeeded -> Active pause/wake & intent flush
+    bool wantWv = HasWebViewDemand();
+    bool wantHud = HasHudRenderDemand();
+
+    // 2a. Lifecycle transitions
+    if (wantWv) {
+        if (g_idleSuspendArmed) {
+            KillTimer(g_hudWnd, TIMER_IDLE_SUSPEND);
+            g_idleSuspendArmed = false;
+        }
+        KillTimer(g_hudWnd, TIMER_IDLE_ACK);
+        KillTimer(g_hudWnd, TIMER_IDLE_DESTROY);
+
+        if (g_wvState == WvState::Cold) {
+            StartWebViewCreation(false);
+        } else if (g_wvState == WvState::Destroying) {
+            g_wakeAfterDestroy = true;
+        } else if (g_wvState == WvState::Suspending && g_trySuspendInFlight) {
+            // Invalidate in-flight TrySuspend; preserve g_pendingWake until TrySuspendHandler settles
+            ++g_suspendSeq;
+        } else if (g_wvState == WvState::Suspending || g_wvState == WvState::Suspended) {
+            HotWakeWebView();
+        }
+    } else if (g_wvState == WvState::Destroying) {
+        g_wakeAfterDestroy = false;
+    }
+
+    // 2b. Navigate HUD if needed (before flushing wantManager so reload never races with window.open)
+    LoadHudIfNeeded(d);
+
+    // 2c. Active && !g_hudNavigating pause/resume and intent flush
+    if (g_wvState == WvState::Active && !g_hudNavigating && g_hudWv) {
+        if (wantHud) {
+            if (g_hudPaused) {
+                g_hudPaused = false;
+                g_hudPowerMode = "active";
+                g_lastSceneKey.clear();
+                g_lastPage = -1;
+                g_lastHostState.clear();
+                g_lastReferenceState.clear();
+                g_lastVrDemand = -2;
+                Json p = Json::object();
+                p["mode"] = "active";
+                SendWebEvent(g_hudWv, "power-state", p);
+            }
+            // Unconditionally flush pending intents whenever HUD is active & unpaused
+            if (g_pendingWake.dirtyLayout) {
+                g_pendingWake.dirtyLayout = false;
+                SendWebEvent(g_hudWv, "layout-change", Json(true));
+            }
+            if (!g_pendingWake.dirtyWheelIds.empty()) {
+                Json arr = Json::array();
+                for (const auto& id : g_pendingWake.dirtyWheelIds) arr.a.push_back(id);
+                g_pendingWake.dirtyWheelIds.clear();
+                SendWebEvent(g_hudWv, "wheel-resources-change", arr);
+            }
+            if (g_pendingWake.pendingResetGPeak) {
+                g_pendingWake.pendingResetGPeak = false;
+                ExecJs(g_hudWv, "window.OverlayUIHost?.resetGPeak?.()");
+            }
+            if (g_pendingWake.wantManager && !IsMgrAlive() && !g_closeBusy && !g_closingManager) {
+                std::string mgrPage = g_pendingWake.managerPage;
+                bool mgrActivate = g_pendingWake.activate;
+                g_pendingWake.wantManager = false;
+                g_mgrCreating = true;
+                SetTimer(g_hudWnd, TIMER_MGR_CREATE_TIMEOUT, 8000, nullptr);
+                Json pJson(mgrPage);
+                std::string js = "!!window.OverlayUIHost && (window.OverlayUIHost.open(" + pJson.dump() + "," +
+                                 (mgrActivate && !g_testMode ? "true" : "false") + "),true)";
+                uint64_t ep = g_wvEpoch;
+                ExecJs(g_hudWv, js, [ep](bool ok, std::string res) {
+                    if (ep == g_wvEpoch && (!ok || res != "true")) {
+                        ClearMgrCreating(true);
+                    }
+                });
+            }
+        } else {
+            if (!g_hudPaused) {
+                g_hudPaused = true;
+                g_hudPowerMode = "pause";
+                g_lastVrDemand = -2;
+                g_vrManager.pause();
+                Json p = Json::object();
+                p["mode"] = "pause";
+                SendWebEvent(g_hudWv, "power-state", p);
+            }
+            if (!wantWv && !g_idleSuspendArmed) {
+                g_idleSuspendArmed = true;
+                SetTimer(g_hudWnd, TIMER_IDLE_SUSPEND, g_idleSuspendMs, nullptr);
+            }
+        }
+    }
+
+    // Stage 3: Visual & WebView2 controller visibility commit
     HudPresentation pres = ComputeHudPresentation();
+    bool hudRenderReady = HudMessagingReady();
+
+    if (g_hudCtrl && g_wvState != WvState::Cold && g_wvState != WvState::Destroying) {
+        bool wantCtrlVisible = (g_wvState == WvState::Active && !g_trySuspendInFlight) &&
+                               (pres.windowShown || (g_testMode && !g_testAllowAutoIdle));
+        if (wantCtrlVisible != g_hudCtrlVisible) {
+            g_hudCtrl->put_IsVisible(wantCtrlVisible ? TRUE : FALSE);
+            g_hudCtrlVisible = wantCtrlVisible;
+        }
+    }
+
     if (!g_testMode) {
+        bool wantVisibleOnScreen = (hudRenderReady && pres.visible);
+        bool wantWindowShown = (g_wvState == WvState::Active && !g_trySuspendInFlight && pres.windowShown);
         bool firstApply = !g_hudPresentationApplied;
-        bool visChanged = firstApply || (pres.visible != g_hudVisibleStyle);
-        bool shownChanged = firstApply || (pres.windowShown != g_hudWindowShown);
-        bool revealing = pres.visible && !g_hudVisibleStyle;
-        if (!pres.visible && g_hudVisibleStyle) {
+        bool visChanged = firstApply || (wantVisibleOnScreen != g_hudVisibleStyle);
+        bool shownChanged = firstApply || (wantWindowShown != g_hudWindowShown);
+        bool revealing = wantVisibleOnScreen && !g_hudVisibleStyle;
+        if (!wantVisibleOnScreen && g_hudVisibleStyle) {
             SetLayeredWindowAttributes(g_hudWnd, 0, 0, LWA_ALPHA);
             g_hudOpacity = 0;
         }
-        g_hudLayerActive = pres.visible;
+        g_hudLayerActive = wantVisibleOnScreen;
         if (visChanged || shownChanged) {
-            SetWindowPos(g_hudWnd, pres.visible ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+            SetWindowPos(g_hudWnd, wantVisibleOnScreen ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         if (shownChanged) {
-            g_hudWindowShown = pres.windowShown;
-            ShowWindow(g_hudWnd, pres.windowShown ? SW_SHOWNOACTIVATE : SW_HIDE);
-            if (g_hudCtrl) g_hudCtrl->put_IsVisible(pres.windowShown ? TRUE : FALSE);
+            g_hudWindowShown = wantWindowShown;
+            ShowWindow(g_hudWnd, wantWindowShown ? SW_SHOWNOACTIVATE : SW_HIDE);
             CommitHudShape(d);
         }
         if (revealing) {
@@ -1271,13 +1546,26 @@ void ApplyAll() {
             SetLayeredWindowAttributes(g_hudWnd, 0, 255, LWA_ALPHA);
             g_hudOpacity = 255;
         }
-        g_hudVisibleStyle = pres.visible;
+        g_hudVisibleStyle = wantVisibleOnScreen;
         g_hudPresentationApplied = true;
     }
 
-    LoadHudIfNeeded(d);
+    // Stage 4: Messaging, VR gate, PublishAll, native idle tray poll
+    if (HudMessagingReady()) {
+        if (sKey != g_lastSceneKey) {
+            g_lastSceneKey = sKey;
+            SendWebEvent(g_hudWv, "scene-change", scene);
+        }
+        int page = std::max(1, std::min(2, g_desktopSettings.get("page").asInt(1)));
+        if (page != g_lastPage) {
+            g_lastPage = page;
+            SendWebEvent(g_hudWv, "ui-page", Json(page));
+        }
+    }
+
     UpdateVrGate();
     PublishAll();
+    SyncNativeTrayPollTimer();
 
     g_applying = false;
     if (g_applyAgain) {
@@ -1398,6 +1686,8 @@ void GcExpiredAsyncCalls() {
 void NavigateHud(const std::string& url) {
     if (!g_hudWv) return;
     g_hudNavigating = true;
+    g_hudPaused = false;
+    g_hudPowerMode = "active";
     ++g_navEpoch;
     if (g_navDoneEv) ResetEvent(g_navDoneEv);
     UpdateVrGate();
@@ -1405,6 +1695,7 @@ void NavigateHud(const std::string& url) {
     g_vrManager.pause();
     SetHudInputCapture(false);
     g_tray.invalidate();
+    SyncNativeTrayPollTimer();
     std::wstring w = Utf8ToWide(url);
     g_hudWv->Navigate(w.c_str());
 }
@@ -1674,11 +1965,12 @@ void MinimizeManager(std::function<void(bool)> onDone) {
 
 void OpenManager(const std::string& page, bool activate) {
     if (g_quitting || g_closeBusy || g_closingManager) return;
+    if (g_wvState == WvState::Cold) ResetWvCreateBackoff();
     if (!IsMgrAlive()) {
-        if (!g_hudWv || g_hudNavigating) return;
-        Json pJson(page);
-        std::string js = "!!window.OverlayUIHost && (window.OverlayUIHost.open(" + pJson.dump() + "," + (activate && !g_testMode ? "true" : "false") + "),true)";
-        ExecJs(g_hudWv, js);
+        g_pendingWake.wantManager = true;
+        g_pendingWake.managerPage = page;
+        g_pendingWake.activate = activate;
+        ApplyAll();
         return;
     }
     if (activate && !g_testMode && IsMgrMinimized()) ShowWindow(g_mgrWnd, SW_RESTORE);
@@ -1703,17 +1995,23 @@ void OpenManager(const std::string& page, bool activate) {
 void ToggleOverlayVisibility() {
     if (g_quitting || g_closeBusy || g_closingManager) return;
     auto pres = ComputeHudPresentation();
+    bool nextVisible = !pres.visible;
     Json next = g_desktopSettings;
-    next["visible"] = !pres.visible;
+    next["visible"] = nextVisible;
     if (!StoreDesktopSettings(next)) return;
     g_referenceSuppressed = g_reference.active && !g_reference.paused;
+    if (nextVisible && g_wvState == WvState::Cold) ResetWvCreateBackoff();
     ApplyAll();
 }
 
 void ResetGPeak() {
-    if (g_hudWv && !g_hudNavigating) {
+    if (HudMessagingReady()) {
         ExecJs(g_hudWv, "window.OverlayUIHost?.resetGPeak?.()");
+    } else if (g_wvState == WvState::Suspending || g_wvState == WvState::Suspended ||
+               (g_wvState == WvState::Active && g_hudPaused) || g_wvState == WvState::Creating) {
+        g_pendingWake.pendingResetGPeak = true;
     }
+    // In Cold / Destroying states sessionStorage is already gone; do not wake WebView2.
 }
 
 void LayoutShortcutAction() {
@@ -1770,7 +2068,17 @@ void HandleWebMessage(bool isManager, const Json& msg, ReplyFn replyFn) {
         return;
     }
     if (op == "tray-input-state") {
-        if (!isManager && !g_hudNavigating) g_tray.acceptState(arg(0));
+        if (!isManager && HudMessagingReady()) g_tray.acceptState(arg(0));
+        return;
+    }
+    if (op == "power-idle-ack") {
+        if (!isManager) {
+            uint64_t seq = static_cast<uint64_t>(arg(0).asInt64(0));
+            if (g_wvState == WvState::Suspending && !g_trySuspendInFlight && seq == g_suspendSeq && !HasWebViewDemand()) {
+                KillTimer(g_hudWnd, TIMER_IDLE_ACK);
+                PerformNativeSuspend(seq);
+            }
+        }
         return;
     }
     if (op == "edit-finish") {
@@ -2342,8 +2650,9 @@ void HandleWebMessage(bool isManager, const Json& msg, ReplyFn replyFn) {
 class WebMsgHandler : public ICoreWebView2WebMessageReceivedEventHandler {
     std::atomic<ULONG> ref_{1};
     bool isMgr_;
+    uint64_t epoch_;
 public:
-    explicit WebMsgHandler(bool isMgr) : isMgr_(isMgr) {}
+    explicit WebMsgHandler(bool isMgr, uint64_t epoch = 0) : isMgr_(isMgr), epoch_(epoch) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (riid == IID_IUnknown || riid == IID_ICoreWebView2WebMessageReceivedEventHandler) {
             *ppv = static_cast<ICoreWebView2WebMessageReceivedEventHandler*>(this); AddRef(); return S_OK;
@@ -2353,6 +2662,7 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
     ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
     HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) override {
+        if (g_quitting || (!isMgr_ && epoch_ != g_wvEpoch)) return S_OK;
         LPWSTR srcW = nullptr;
         if (FAILED(args->get_Source(&srcW)) || !srcW) return S_OK;
         std::string src = WideToUtf8(srcW);
@@ -2395,8 +2705,9 @@ bool IsManagerUrl(const std::string& uri) {
 class NavStartHandler : public ICoreWebView2NavigationStartingEventHandler {
     std::atomic<ULONG> ref_{1};
     bool isMgr_;
+    uint64_t epoch_;
 public:
-    explicit NavStartHandler(bool isMgr) : isMgr_(isMgr) {}
+    explicit NavStartHandler(bool isMgr, uint64_t epoch = 0) : isMgr_(isMgr), epoch_(epoch) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (riid == IID_IUnknown || riid == IID_ICoreWebView2NavigationStartingEventHandler) {
             *ppv = static_cast<ICoreWebView2NavigationStartingEventHandler*>(this); AddRef(); return S_OK;
@@ -2406,6 +2717,7 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
     ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
     HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) override {
+        if (g_quitting || (!isMgr_ && epoch_ != g_wvEpoch)) return S_OK;
         LPWSTR uriW = nullptr;
         if (SUCCEEDED(args->get_Uri(&uriW)) && uriW) {
             std::string uri = WideToUtf8(uriW);
@@ -2422,11 +2734,13 @@ public:
                     return S_OK;
                 }
                 g_hudNavigating = true;
+                g_hudPaused = false;
                 UpdateVrGate();
                 g_lastVrDemand = -2;
                 g_vrManager.pause();
                 SetHudInputCapture(false);
                 g_tray.invalidate();
+                SyncNativeTrayPollTimer();
             }
         }
         return S_OK;
@@ -2463,8 +2777,9 @@ void RecreateWebViewEnvironment();
 class ProcessFailedHandler : public ICoreWebView2ProcessFailedEventHandler {
     std::atomic<ULONG> ref_{1};
     bool isMgr_;
+    uint64_t epoch_;
 public:
-    explicit ProcessFailedHandler(bool isMgr) : isMgr_(isMgr) {}
+    explicit ProcessFailedHandler(bool isMgr, uint64_t epoch = 0) : isMgr_(isMgr), epoch_(epoch) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (riid == IID_IUnknown || riid == IID_ICoreWebView2ProcessFailedEventHandler) {
             *ppv = static_cast<ICoreWebView2ProcessFailedEventHandler*>(this); AddRef(); return S_OK;
@@ -2474,7 +2789,7 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
     ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
     HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) override {
-        if (g_quitting) return S_OK;
+        if (g_quitting || (!isMgr_ && epoch_ != g_wvEpoch)) return S_OK;
         COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
         if (args) args->get_ProcessFailedKind(&kind);
         ReportError(std::string("WebView2 ProcessFailed (mgr=") + (isMgr_ ? "1" : "0") + ", kind=" + std::to_string(static_cast<int>(kind)) + ")");
@@ -2486,13 +2801,56 @@ public:
             }
             return S_OK;
         }
+        if (g_wvState == WvState::Destroying) return S_OK;
         g_hudNavigating = true;
+        g_hudPaused = false;
         UpdateVrGate();
         g_lastVrDemand = -2;
         g_vrManager.pause();
         SetHudInputCapture(false);
         StopShortcutRecordingAndSync(true);
         g_tray.invalidate();
+        if (!HasWebViewDemand()) {
+            if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
+                PostUiTask([] {
+                    if (g_quitting || g_wvState == WvState::Destroying || g_wvState == WvState::Cold) return;
+                    ++g_wvEpoch;
+                    KillTimer(g_hudWnd, TIMER_IDLE_SUSPEND); g_idleSuspendArmed = false;
+                    KillTimer(g_hudWnd, TIMER_IDLE_ACK);
+                    KillTimer(g_hudWnd, TIMER_IDLE_DESTROY);
+                    KillTimer(g_hudWnd, TIMER_WV_WAKE_WATCHDOG);
+                    CancelAsyncCalls(false);
+                    ClearMgrCreating(false);
+                    if (g_mgrCtrl) { g_mgrCtrl->Close(); g_mgrCtrl->Release(); g_mgrCtrl = nullptr; }
+                    if (g_mgrWv) { g_mgrWv->Release(); g_mgrWv = nullptr; }
+                    if (IsMgrAlive()) DestroyWindow(g_mgrWnd);
+                    if (g_hudCtrl) { g_hudCtrl->Close(); g_hudCtrl->Release(); g_hudCtrl = nullptr; }
+                    if (g_hudWv) { g_hudWv->Release(); g_hudWv = nullptr; }
+                    if (g_wvEnv) { g_wvEnv->Release(); g_wvEnv = nullptr; }
+                    g_wvBrowserPid = 0;
+                    g_wvState = WvState::Cold;
+                    g_wvNativeSuspended = false;
+                    g_trySuspendInFlight = false;
+                    g_hudPaused = false;
+                    g_hudNavigating = false;
+                    g_loadedRevision = -1;
+                    g_hudCtrlVisible = false;
+                    g_hudWindowShown = false;
+                    g_hudVisibleStyle = false;
+                    g_hudPresentationApplied = false;
+                    g_hudPowerMode = "cold";
+                    if (!g_testMode && g_hudWnd) ShowWindow(g_hudWnd, SW_HIDE);
+                    ApplyAll();
+                });
+            } else {
+                PostUiTask([] {
+                    if (!g_quitting && g_wvState != WvState::Cold && g_wvState != WvState::Destroying && !HasWebViewDemand()) {
+                        BeginDestroyWebView();
+                    }
+                });
+            }
+            return S_OK;
+        }
         if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
             PostUiTask([] { RecreateWebViewEnvironment(); });
         } else {
@@ -2506,8 +2864,9 @@ public:
 class NavCompleteHandler : public ICoreWebView2NavigationCompletedEventHandler {
     std::atomic<ULONG> ref_{1};
     bool isMgr_;
+    uint64_t epoch_;
 public:
-    explicit NavCompleteHandler(bool isMgr) : isMgr_(isMgr) {}
+    explicit NavCompleteHandler(bool isMgr, uint64_t epoch = 0) : isMgr_(isMgr), epoch_(epoch) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (riid == IID_IUnknown || riid == IID_ICoreWebView2NavigationCompletedEventHandler) {
             *ppv = static_cast<ICoreWebView2NavigationCompletedEventHandler*>(this); AddRef(); return S_OK;
@@ -2517,6 +2876,7 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
     ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
     HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* args) override {
+        if (g_quitting) return S_OK;
         BOOL ok = FALSE;
         args->get_IsSuccess(&ok);
         if (isMgr_) {
@@ -2526,25 +2886,23 @@ public:
             SendWebEvent(sender, "fh6-capture-state", g_fh6Manager.getCaptureState());
             return S_OK;
         }
+        if (epoch_ != g_wvEpoch) return S_OK;
         if (ok) {
             KillTimer(g_hudWnd, TIMER_HUD_RECOVERY);
+            KillTimer(g_hudWnd, TIMER_WV_WAKE_WATCHDOG);
             g_reloadAttempts = 0;
             g_hudNavigating = false;
-            UpdateVrGate();
+            if (g_wvState == WvState::Creating) g_wvState = WvState::Active;
+            g_hudPowerMode = g_hudPaused ? "pause" : "active";
             g_navCompletedEpoch.store(g_navEpoch.load(std::memory_order_acquire), std::memory_order_release);
             if (g_navDoneEv) SetEvent(g_navDoneEv);
+            g_lastSceneKey.clear();
+            g_lastPage = -1;
             g_lastHostState.clear();
             g_lastReferenceState.clear();
-            auto ds = EnumerateDisplays();
-            auto d = SelectedDisplay(ds);
-            SendWebEvent(sender, "scene-change", ComputeDesktopScene(g_desktopSettings, d));
-            SendWebEvent(sender, "ui-page", Json(std::max(1, std::min(2, g_desktopSettings.get("page").asInt(1)))));
-            PublishAll();
+            g_lastVrDemand = -2;
+            ApplyAll();
             PublishObsState();
-            if (!g_initialMgrOpened && !g_trayOnly && !g_testMode && !g_quitting) {
-                g_initialMgrOpened = true;
-                OpenManager(g_openLayout ? "layout" : "overview", !g_noActivate);
-            }
         } else if (!g_quitting) {
             static constexpr UINT kDelays[] = {250, 1000, 3000, 10000};
             UINT ms = kDelays[std::min<int>(g_reloadAttempts++, 3)];
@@ -2596,6 +2954,7 @@ void CreateManagerWindowHwnd(bool activate) {
 
     g_mgrResizable = true;
     g_mgrMaximizable = true;
+    ClearMgrCreating(false);
     ShowWindow(g_mgrWnd, (activate && !g_testMode) ? SW_SHOWNORMAL : SW_SHOWNOACTIVATE);
     if (activate && !g_testMode) SetForegroundWindow(g_mgrWnd);
 }
@@ -2762,21 +3121,28 @@ public:
         }
         if (!IsManagerUrl(uri)) {
             args->put_Handled(TRUE);
+            ClearMgrCreating(true);
             return S_OK;
         }
         bool inactive = (uri.find("inactive=1") != std::string::npos);
         if (IsMgrAlive()) {
             args->put_Handled(TRUE);
+            ClearMgrCreating(false);
             if (!inactive && !g_testMode) {
                 ShowAndActivateManager();
             }
             return S_OK;
         }
-        if (!g_wvEnv) { args->put_Handled(TRUE); return S_OK; }
+        if (!g_wvEnv) {
+            args->put_Handled(TRUE);
+            ClearMgrCreating(true);
+            return S_OK;
+        }
 
         ICoreWebView2Deferral* def = nullptr;
         if (FAILED(args->GetDeferral(&def)) || !def) {
             args->put_Handled(TRUE);
+            ClearMgrCreating(true);
             return S_OK;
         }
         CreateManagerWindowHwnd(!inactive);
@@ -2785,6 +3151,7 @@ public:
         h->Release();
         if (FAILED(hr)) {
             if (IsMgrAlive()) DestroyWindow(g_mgrWnd);
+            ClearMgrCreating(true);
             args->put_Handled(TRUE);
             def->Complete();
         }
@@ -2793,9 +3160,89 @@ public:
     }
 };
 
+class TrySuspendHandler : public ICoreWebView2TrySuspendCompletedHandler {
+    std::atomic<ULONG> ref_{1};
+    uint64_t epoch_;
+    uint64_t seq_;
+public:
+    TrySuspendHandler(uint64_t epoch, uint64_t seq) : epoch_(epoch), seq_(seq) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (riid == IID_IUnknown || riid == IID_ICoreWebView2TrySuspendCompletedHandler) {
+            *ppv = static_cast<ICoreWebView2TrySuspendCompletedHandler*>(this); AddRef(); return S_OK;
+        }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr, BOOL isSuccessful) override {
+        if (g_quitting || epoch_ != g_wvEpoch) return S_OK;
+        g_trySuspendInFlight = false;
+        const bool okSuspended = (SUCCEEDED(hr) && isSuccessful != FALSE);
+        if (seq_ != g_suspendSeq || g_wvState != WvState::Suspending || HasWebViewDemand()) {
+            // Demand returned while TrySuspend was in flight: idempotently Resume + NORMAL + Active, then ApplyAll()
+            if (okSuspended && g_hudWv) {
+                ICoreWebView2_3* wv3 = nullptr;
+                if (SUCCEEDED(g_hudWv->QueryInterface(IID_ICoreWebView2_3, reinterpret_cast<void**>(&wv3))) && wv3) {
+                    wv3->Resume();
+                    wv3->Release();
+                }
+            }
+            if (g_hudWv) {
+                ICoreWebView2_19* wv19 = nullptr;
+                if (SUCCEEDED(g_hudWv->QueryInterface(IID_ICoreWebView2_19, reinterpret_cast<void**>(&wv19))) && wv19) {
+                    wv19->put_MemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+                    wv19->Release();
+                }
+            }
+            g_wvNativeSuspended = false;
+            g_wvState = WvState::Active;
+            if (g_pendingWake.needReload) {
+                g_pendingWake.needReload = false;
+                g_loadedRevision = -1;
+            }
+            ApplyAll();
+            return S_OK;
+        }
+        // Still idle -> settle into Suspended (never back to Active while frontend is paused!)
+        g_wvState = WvState::Suspended;
+        g_wvNativeSuspended = okSuspended;
+        g_hudPowerMode = "release";
+        SetTimer(g_hudWnd, TIMER_IDLE_DESTROY, g_idleDestroyMs, nullptr);
+        SyncNativeTrayPollTimer();
+        return S_OK;
+    }
+};
+
+class BrowserProcessExitedHandler : public ICoreWebView2BrowserProcessExitedEventHandler {
+    std::atomic<ULONG> ref_{1};
+    uint64_t retiringEpoch_;
+public:
+    explicit BrowserProcessExitedHandler(uint64_t ep) : retiringEpoch_(ep) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (riid == IID_IUnknown || riid == IID_ICoreWebView2BrowserProcessExitedEventHandler) {
+            *ppv = static_cast<ICoreWebView2BrowserProcessExitedEventHandler*>(this); AddRef(); return S_OK;
+        }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2Environment*, ICoreWebView2BrowserProcessExitedEventArgs*) override {
+        uint64_t ep = retiringEpoch_;
+        PostUiTask([ep] { FinishDestroyWebView(ep); });
+        return S_OK;
+    }
+};
+
+VOID CALLBACK OnRetiringBrowserProcWait(PVOID lpParam, BOOLEAN) {
+    uint64_t ep = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(lpParam));
+    PostUiTask([ep] { FinishDestroyWebView(ep); });
+}
+
 class HudCtrlHandler : public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler {
     std::atomic<ULONG> ref_{1};
+    uint64_t epoch_;
 public:
+    explicit HudCtrlHandler(uint64_t epoch) : epoch_(epoch) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (riid == IID_IUnknown || riid == IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler) {
             *ppv = static_cast<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler*>(this); AddRef(); return S_OK;
@@ -2805,9 +3252,27 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
     ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr, ICoreWebView2Controller* controller) override {
-        if (FAILED(hr) || !controller) return S_OK;
+        if (g_quitting || epoch_ != g_wvEpoch) {
+            if (controller) controller->Close();
+            return S_OK;
+        }
+        if (FAILED(hr) || !controller) {
+            HandleWebViewCreateFailure(epoch_, FAILED(hr) ? hr : E_FAIL);
+            return S_OK;
+        }
         g_hudCtrl = controller; g_hudCtrl->AddRef();
         g_hudCtrl->get_CoreWebView2(&g_hudWv);
+        if (!g_hudWv) {
+            HandleWebViewCreateFailure(epoch_, E_FAIL);
+            return S_OK;
+        }
+        KillTimer(g_hudWnd, TIMER_WV_WAKE_WATCHDOG);
+        g_wvCreateFailures = 0;
+        g_nextWvCreateRetryMs = 0.0;
+
+        UINT32 bpid = 0;
+        if (SUCCEEDED(g_hudWv->get_BrowserProcessId(&bpid))) g_wvBrowserPid = static_cast<DWORD>(bpid);
+
         ICoreWebView2Controller2* c2 = nullptr;
         if (SUCCEEDED(controller->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(&c2))) && c2) {
             c2->put_DefaultBackgroundColor({0, 0, 0, 0});
@@ -2815,35 +3280,38 @@ public:
         }
         RECT rc{}; GetClientRect(g_hudWnd, &rc);
         g_hudCtrl->put_Bounds(rc);
-        g_hudCtrl->put_IsVisible(TRUE);
+        // Start invisible; ApplyAll() Stage 3 flips to TRUE once Active and demanded
+        g_hudCtrl->put_IsVisible(FALSE);
+        g_hudCtrlVisible = false;
 
-        if (g_hudWv) {
-            ConfigureWebViewSettings(g_hudWv);
-            EventRegistrationToken tok{};
-            auto* msgH = new WebMsgHandler(false); g_hudWv->add_WebMessageReceived(msgH, &tok); msgH->Release();
-            auto* nsH = new NavStartHandler(false); g_hudWv->add_NavigationStarting(nsH, &tok); nsH->Release();
-            auto* fnH = new FrameNavStartHandler(); g_hudWv->add_FrameNavigationStarting(fnH, &tok); fnH->Release();
-            auto* pfH = new ProcessFailedHandler(false); g_hudWv->add_ProcessFailed(pfH, &tok); pfH->Release();
-            auto* ncH = new NavCompleteHandler(false); g_hudWv->add_NavigationCompleted(ncH, &tok); ncH->Release();
-            auto* nwH = new HudNewWindowHandler(); g_hudWv->add_NewWindowRequested(nwH, &tok); nwH->Release();
+        ConfigureWebViewSettings(g_hudWv);
+        EventRegistrationToken tok{};
+        auto* msgH = new WebMsgHandler(false, epoch_); g_hudWv->add_WebMessageReceived(msgH, &tok); msgH->Release();
+        auto* nsH = new NavStartHandler(false, epoch_); g_hudWv->add_NavigationStarting(nsH, &tok); nsH->Release();
+        auto* fnH = new FrameNavStartHandler(); g_hudWv->add_FrameNavigationStarting(fnH, &tok); fnH->Release();
+        auto* pfH = new ProcessFailedHandler(false, epoch_); g_hudWv->add_ProcessFailed(pfH, &tok); pfH->Release();
+        auto* ncH = new NavCompleteHandler(false, epoch_); g_hudWv->add_NavigationCompleted(ncH, &tok); ncH->Release();
+        auto* nwH = new HudNewWindowHandler(); g_hudWv->add_NewWindowRequested(nwH, &tok); nwH->Release();
 
-            // Wait for preload script registration BEFORE navigating HUD!
-            std::wstring preload = BuildPreloadScript(g_bridgePort, g_ipcServer.port(), g_ipcHudToken, false);
-            auto* srH = new ScriptRegisteredHandler([](HRESULT) { ApplyAll(); });
-            if (FAILED(g_hudWv->AddScriptToExecuteOnDocumentCreated(preload.c_str(), srH))) {
-                ApplyAll();
-            }
-            srH->Release();
-            return S_OK;
+        // Wait for preload script registration BEFORE navigating HUD!
+        std::wstring preload = BuildPreloadScript(g_bridgePort, g_ipcServer.port(), g_ipcHudToken, false);
+        uint64_t ep = epoch_;
+        auto* srH = new ScriptRegisteredHandler([ep](HRESULT) {
+            if (!g_quitting && ep == g_wvEpoch) ApplyAll();
+        });
+        if (FAILED(g_hudWv->AddScriptToExecuteOnDocumentCreated(preload.c_str(), srH))) {
+            if (!g_quitting && ep == g_wvEpoch) ApplyAll();
         }
-        ApplyAll();
+        srH->Release();
         return S_OK;
     }
 };
 
 class EnvHandler : public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler {
     std::atomic<ULONG> ref_{1};
+    uint64_t epoch_;
 public:
+    explicit EnvHandler(uint64_t epoch) : epoch_(epoch) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (riid == IID_IUnknown || riid == IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler) {
             *ppv = static_cast<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*>(this); AddRef(); return S_OK;
@@ -2853,34 +3321,312 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
     ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr, ICoreWebView2Environment* env) override {
+        if (g_quitting || epoch_ != g_wvEpoch) return S_OK;
         if (FAILED(hr) || !env) {
-            ReportError("WebView2 environment creation failed: " + std::to_string(hr));
+            HandleWebViewCreateFailure(epoch_, FAILED(hr) ? hr : E_FAIL);
             return S_OK;
         }
         g_wvEnv = env; g_wvEnv->AddRef();
         if (g_hudWnd) {
-            auto* h = new HudCtrlHandler();
-            g_wvEnv->CreateCoreWebView2Controller(g_hudWnd, h);
+            auto* h = new HudCtrlHandler(epoch_);
+            HRESULT chr = g_wvEnv->CreateCoreWebView2Controller(g_hudWnd, h);
             h->Release();
+            if (FAILED(chr)) {
+                HandleWebViewCreateFailure(epoch_, chr);
+            }
         }
         return S_OK;
     }
 };
 
-void RecreateWebViewEnvironment() {
-    if (g_quitting) return;
+void CleanupRetiringWebView() {
+    if (g_hudWnd && IsWindow(g_hudWnd)) KillTimer(g_hudWnd, TIMER_WV_DESTROY_TIMEOUT);
+    if (g_retiringWaitObj) {
+        UnregisterWaitEx(g_retiringWaitObj, INVALID_HANDLE_VALUE);
+        g_retiringWaitObj = nullptr;
+    }
+    if (g_retiringEnv) {
+        if (g_retiringHasToken) {
+            g_retiringEnv->remove_BrowserProcessExited(g_retiringExitToken);
+            g_retiringHasToken = false;
+        }
+        g_retiringEnv->Release();
+        g_retiringEnv = nullptr;
+    }
+    if (g_retiringBrowserProc) {
+        CloseHandle(g_retiringBrowserProc);
+        g_retiringBrowserProc = nullptr;
+    }
+}
+
+void HandleWebViewCreateFailure(uint64_t epoch, HRESULT hr) {
+    if (g_quitting || epoch != g_wvEpoch) return;
+    ReportError("WebView2 creation failed: hr=" + std::to_string(hr));
+    if (g_hudWnd && IsWindow(g_hudWnd)) KillTimer(g_hudWnd, TIMER_WV_WAKE_WATCHDOG);
+    if (g_hudCtrl) { g_hudCtrl->Close(); g_hudCtrl->Release(); g_hudCtrl = nullptr; }
+    if (g_hudWv) { g_hudWv->Release(); g_hudWv = nullptr; }
+    if (g_wvEnv) { g_wvEnv->Release(); g_wvEnv = nullptr; }
+    g_wvBrowserPid = 0;
+    ++g_wvEpoch;
+    g_wvState = WvState::Cold;
+    g_wvNativeSuspended = false;
+    g_trySuspendInFlight = false;
+    g_hudNavigating = false;
+    g_hudPaused = false;
+    g_hudCtrlVisible = false;
+    g_loadedRevision = -1;
+    g_hudPowerMode = "cold";
+    g_pendingWake.wantManager = false;
+    ClearMgrCreating(false);
+
+    if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && !g_testMode && !g_wvMissingPrompted) {
+        g_wvMissingPrompted = true;
+        int btn = MessageBoxW(
+            nullptr,
+            L"未检测到可用的 Microsoft Edge WebView2 运行时。\n\n是否现在打开微软官方下载页面安装 WebView2？",
+            L"SimRacingOverlay", MB_YESNO | MB_ICONERROR);
+        if (btn == IDYES) {
+            ShellExecuteW(nullptr, L"open", L"https://developer.microsoft.com/microsoft-edge/webview2/",
+                          nullptr, nullptr, SW_SHOWNORMAL);
+        }
+    }
+
+    static constexpr UINT kBackoff[] = {1000, 3000, 10000, 30000};
+    UINT delay = kBackoff[std::min(g_wvCreateFailures++, 3)];
+    g_nextWvCreateRetryMs = NowMonotonicMs() + static_cast<double>(delay);
+    if (HasWebViewDemand() && g_hudWnd && IsWindow(g_hudWnd)) {
+        SetTimer(g_hudWnd, TIMER_WV_CREATE_RETRY, delay, nullptr);
+    }
+    UpdateVrGate();
+    SyncNativeTrayPollTimer();
+}
+
+void StartWebViewCreation(bool userInitiated) {
+    if (g_quitting || g_wvState != WvState::Cold) return;
+    if (userInitiated) {
+        ResetWvCreateBackoff();
+    } else {
+        double now = NowMonotonicMs();
+        if (now < g_nextWvCreateRetryMs) {
+            UINT rem = static_cast<UINT>(std::max(100.0, g_nextWvCreateRetryMs - now));
+            if (g_hudWnd && IsWindow(g_hudWnd)) SetTimer(g_hudWnd, TIMER_WV_CREATE_RETRY, rem, nullptr);
+            return;
+        }
+    }
+
+    uint64_t ep = ++g_wvEpoch;
+    g_loadedRevision = -1;
+    g_wvState = WvState::Creating;
+    g_wvNativeSuspended = false;
+    g_trySuspendInFlight = false;
+    g_hudNavigating = true;
+    g_hudPaused = false;
+    g_hudCtrlVisible = false;
+    g_hudPowerMode = "active";
+    if (g_hudWnd && IsWindow(g_hudWnd)) {
+        SetTimer(g_hudWnd, TIMER_WV_WAKE_WATCHDOG, 10000, nullptr);
+    }
+    UpdateVrGate();
+    SyncNativeTrayPollTimer();
+
+    std::wstring wvData = g_payload.dataRoot + L"\\runtime\\wv2-profile";
+    EnsureDir(wvData);
+    auto* envH = new EnvHandler(ep);
+    HRESULT hr = CreateSystemWebView2Environment(wvData.c_str(), envH);
+    envH->Release();
+    if (FAILED(hr)) {
+        HandleWebViewCreateFailure(ep, hr);
+    }
+}
+
+void HotWakeWebView() {
+    ++g_suspendSeq;
+    if (g_wvNativeSuspended && g_hudWv) {
+        ICoreWebView2_3* wv3 = nullptr;
+        if (SUCCEEDED(g_hudWv->QueryInterface(IID_ICoreWebView2_3, reinterpret_cast<void**>(&wv3))) && wv3) {
+            wv3->Resume();
+            wv3->Release();
+        }
+    }
+    g_wvNativeSuspended = false;
+    if (g_hudWv) {
+        ICoreWebView2_19* wv19 = nullptr;
+        if (SUCCEEDED(g_hudWv->QueryInterface(IID_ICoreWebView2_19, reinterpret_cast<void**>(&wv19))) && wv19) {
+            wv19->put_MemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+            wv19->Release();
+        }
+    }
+    g_wvState = WvState::Active;
+    if (g_pendingWake.needReload) {
+        g_pendingWake.needReload = false;
+        g_loadedRevision = -1;
+    }
+}
+
+void PerformNativeSuspend(uint64_t seq) {
+    if (g_quitting || g_wvState != WvState::Suspending || seq != g_suspendSeq || HasWebViewDemand()) return;
+    if (g_hudCtrl) {
+        g_hudCtrl->put_IsVisible(FALSE);
+        g_hudCtrlVisible = false;
+    }
+    if (!g_testMode && g_hudWnd && IsWindow(g_hudWnd)) {
+        ShowWindow(g_hudWnd, SW_HIDE);
+        g_hudWindowShown = false;
+        g_hudVisibleStyle = false;
+    }
+    if (g_hudWv) {
+        ICoreWebView2_19* wv19 = nullptr;
+        if (SUCCEEDED(g_hudWv->QueryInterface(IID_ICoreWebView2_19, reinterpret_cast<void**>(&wv19))) && wv19) {
+            wv19->put_MemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            wv19->Release();
+        }
+        ICoreWebView2_3* wv3 = nullptr;
+        if (SUCCEEDED(g_hudWv->QueryInterface(IID_ICoreWebView2_3, reinterpret_cast<void**>(&wv3))) && wv3) {
+            g_trySuspendInFlight = true;
+            auto* h = new TrySuspendHandler(g_wvEpoch, seq);
+            HRESULT hr = wv3->TrySuspend(h);
+            h->Release();
+            wv3->Release();
+            if (SUCCEEDED(hr)) return;
+            g_trySuspendInFlight = false;
+        }
+    }
+    // Soft-paused fallback (never revert to Active while frontend is paused!)
+    g_wvState = WvState::Suspended;
+    g_wvNativeSuspended = false;
+    g_hudPowerMode = "release";
+    if (g_hudWnd && IsWindow(g_hudWnd)) SetTimer(g_hudWnd, TIMER_IDLE_DESTROY, g_idleDestroyMs, nullptr);
+    SyncNativeTrayPollTimer();
+}
+
+void BeginDestroyWebView() {
+    if (g_quitting || g_wvState == WvState::Cold || g_wvState == WvState::Destroying) return;
+    if (HasWebViewDemand()) { ApplyAll(); return; }
+
+    CleanupRetiringWebView();
+    if (g_hudWnd && IsWindow(g_hudWnd)) {
+        KillTimer(g_hudWnd, TIMER_IDLE_SUSPEND); g_idleSuspendArmed = false;
+        KillTimer(g_hudWnd, TIMER_IDLE_ACK);
+        KillTimer(g_hudWnd, TIMER_IDLE_DESTROY);
+        KillTimer(g_hudWnd, TIMER_HUD_RECOVERY);
+        KillTimer(g_hudWnd, TIMER_WV_WAKE_WATCHDOG);
+    }
+
+    g_wvState = WvState::Destroying;
+    g_wvNativeSuspended = false;
+    g_trySuspendInFlight = false;
+    g_hudPaused = false;
+    g_hudNavigating = false;
+    g_loadedRevision = -1;
+    g_hudWindowShown = false;
+    g_hudVisibleStyle = false;
+    g_hudPresentationApplied = false;
+    g_hudCtrlVisible = false;
+    g_hudLayerActive = false;
+    g_wakeAfterDestroy = false;
+    g_hudPowerMode = "cold";
+    ClearMgrCreating(false);
+    CancelAsyncCalls(false);
+    UpdateVrGate();
+
+    if (!g_testMode && g_hudWnd && IsWindow(g_hudWnd)) {
+        SetLayeredWindowAttributes(g_hudWnd, 0, 0, LWA_ALPHA);
+        g_hudOpacity = 0;
+        SetWindowPos(g_hudWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        ShowWindow(g_hudWnd, SW_HIDE);
+    }
+
+    uint64_t ep = ++g_wvEpoch;
+    g_retiringEpoch = ep;
+
+    if (g_wvEnv) {
+        ICoreWebView2Environment5* env5 = nullptr;
+        if (SUCCEEDED(g_wvEnv->QueryInterface(IID_ICoreWebView2Environment5, reinterpret_cast<void**>(&env5))) && env5) {
+            g_retiringEnv = env5;
+            auto* eh = new BrowserProcessExitedHandler(ep);
+            if (SUCCEEDED(g_retiringEnv->add_BrowserProcessExited(eh, &g_retiringExitToken))) {
+                g_retiringHasToken = true;
+            }
+            eh->Release();
+        }
+    }
+    DWORD bpid = g_wvBrowserPid;
+    if (bpid == 0 && g_hudWv) {
+        UINT32 pid32 = 0;
+        if (SUCCEEDED(g_hudWv->get_BrowserProcessId(&pid32))) bpid = static_cast<DWORD>(pid32);
+    }
+    if (bpid != 0) {
+        g_retiringBrowserProc = OpenProcess(SYNCHRONIZE, FALSE, bpid);
+        if (g_retiringBrowserProc) {
+            RegisterWaitForSingleObject(&g_retiringWaitObj, g_retiringBrowserProc, OnRetiringBrowserProcWait,
+                                        reinterpret_cast<PVOID>(static_cast<uintptr_t>(ep)), INFINITE, WT_EXECUTEONLYONCE);
+        }
+    }
+
     if (g_mgrCtrl) { g_mgrCtrl->Close(); g_mgrCtrl->Release(); g_mgrCtrl = nullptr; }
     if (g_mgrWv) { g_mgrWv->Release(); g_mgrWv = nullptr; }
     if (IsMgrAlive()) DestroyWindow(g_mgrWnd);
     if (g_hudCtrl) { g_hudCtrl->Close(); g_hudCtrl->Release(); g_hudCtrl = nullptr; }
     if (g_hudWv) { g_hudWv->Release(); g_hudWv = nullptr; }
     if (g_wvEnv) { g_wvEnv->Release(); g_wvEnv = nullptr; }
+    g_wvBrowserPid = 0;
+
+    if (g_hudWnd && IsWindow(g_hudWnd)) {
+        SetTimer(g_hudWnd, TIMER_WV_DESTROY_TIMEOUT, 5000, nullptr);
+    }
+    SyncNativeTrayPollTimer();
+    if (!g_retiringHasToken && !g_retiringWaitObj) {
+        PostUiTask([ep] { FinishDestroyWebView(ep); });
+    }
+}
+
+void FinishDestroyWebView(uint64_t ep) {
+    if (g_quitting || g_wvState != WvState::Destroying || ep != g_retiringEpoch) return;
+    CleanupRetiringWebView();
+    g_wvState = WvState::Cold;
+    g_hudNavigating = false;
+    g_hudPaused = false;
+    g_hudPowerMode = "cold";
+    bool needWake = g_wakeAfterDestroy || HasWebViewDemand();
+    g_wakeAfterDestroy = false;
+    UpdateVrGate();
+    SyncNativeTrayPollTimer();
+    if (needWake) {
+        ApplyAll();
+    }
+}
+
+void RecreateWebViewEnvironment() {
+    if (g_quitting) return;
+    CleanupRetiringWebView();
+    if (g_hudWnd && IsWindow(g_hudWnd)) {
+        KillTimer(g_hudWnd, TIMER_IDLE_SUSPEND); g_idleSuspendArmed = false;
+        KillTimer(g_hudWnd, TIMER_IDLE_ACK);
+        KillTimer(g_hudWnd, TIMER_IDLE_DESTROY);
+        KillTimer(g_hudWnd, TIMER_WV_WAKE_WATCHDOG);
+    }
+    CancelAsyncCalls(false);
+    ClearMgrCreating(false);
+    if (g_mgrCtrl) { g_mgrCtrl->Close(); g_mgrCtrl->Release(); g_mgrCtrl = nullptr; }
+    if (g_mgrWv) { g_mgrWv->Release(); g_mgrWv = nullptr; }
+    if (IsMgrAlive()) DestroyWindow(g_mgrWnd);
+    if (g_hudCtrl) { g_hudCtrl->Close(); g_hudCtrl->Release(); g_hudCtrl = nullptr; }
+    if (g_hudWv) { g_hudWv->Release(); g_hudWv = nullptr; }
+    if (g_wvEnv) { g_wvEnv->Release(); g_wvEnv = nullptr; }
+    g_wvBrowserPid = 0;
+    g_wvState = WvState::Cold;
+    g_wvNativeSuspended = false;
+    g_trySuspendInFlight = false;
+    g_hudPaused = false;
+    g_hudNavigating = false;
+    g_hudCtrlVisible = false;
     g_loadedRevision = -1;
-    std::wstring wvData = g_payload.dataRoot + L"\\runtime\\wv2-profile";
-    EnsureDir(wvData);
-    auto* envH = new EnvHandler();
-    CreateSystemWebView2Environment(wvData.c_str(), envH);
-    envH->Release();
+    if (HasWebViewDemand()) {
+        StartWebViewCreation(false);
+    } else {
+        g_hudPowerMode = "cold";
+        ApplyAll();
+    }
 }
 
 // ============================================================================
@@ -3263,6 +4009,51 @@ LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 GcExpiredAsyncCalls();
             } else if (wp == TIMER_WHEEL_DEBOUNCE) {
                 FlushPendingWheelResources();
+            } else if (wp == TIMER_IDLE_SUSPEND) {
+                KillTimer(hwnd, TIMER_IDLE_SUSPEND);
+                g_idleSuspendArmed = false;
+                if (!g_quitting && !HasWebViewDemand() && g_wvState == WvState::Active && !g_hudNavigating && g_hudWv) {
+                    uint64_t seq = ++g_suspendSeq;
+                    g_wvState = WvState::Suspending;
+                    g_hudPaused = true;
+                    g_hudPowerMode = "release";
+                    UpdateVrGate();
+                    Json p = Json::object();
+                    p["mode"] = "release";
+                    p["seq"] = static_cast<int64_t>(seq);
+                    SendWebEvent(g_hudWv, "power-state", p);
+                    SetTimer(hwnd, TIMER_IDLE_ACK, 1500, nullptr);
+                    SyncNativeTrayPollTimer();
+                }
+            } else if (wp == TIMER_IDLE_ACK) {
+                KillTimer(hwnd, TIMER_IDLE_ACK);
+                if (!g_quitting && g_wvState == WvState::Suspending && !g_trySuspendInFlight && !HasWebViewDemand()) {
+                    PerformNativeSuspend(g_suspendSeq);
+                }
+            } else if (wp == TIMER_IDLE_DESTROY) {
+                KillTimer(hwnd, TIMER_IDLE_DESTROY);
+                if (!g_quitting && g_wvState == WvState::Suspended && !HasWebViewDemand()) {
+                    BeginDestroyWebView();
+                }
+            } else if (wp == TIMER_WV_DESTROY_TIMEOUT) {
+                KillTimer(hwnd, TIMER_WV_DESTROY_TIMEOUT);
+                if (!g_quitting && g_wvState == WvState::Destroying) {
+                    FinishDestroyWebView(g_retiringEpoch);
+                }
+            } else if (wp == TIMER_WV_WAKE_WATCHDOG) {
+                KillTimer(hwnd, TIMER_WV_WAKE_WATCHDOG);
+                if (!g_quitting && g_wvState == WvState::Creating && !g_hudWv) {
+                    HandleWebViewCreateFailure(g_wvEpoch, E_FAIL);
+                }
+            } else if (wp == TIMER_WV_CREATE_RETRY) {
+                KillTimer(hwnd, TIMER_WV_CREATE_RETRY);
+                if (!g_quitting && g_wvState == WvState::Cold && HasWebViewDemand()) {
+                    StartWebViewCreation(false);
+                }
+            } else if (wp == TIMER_MGR_CREATE_TIMEOUT) {
+                ClearMgrCreating(true);
+            } else if (wp == TIMER_IDLE_TRAY_POLL) {
+                TrayPollTick();
             } else if (wp == TIMER_BRIDGE_WATCH) {
                 if (!g_quitting && !g_bridgeRestarting.load()) {
                     bool needRestart = false;
@@ -3322,7 +4113,7 @@ LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_SHOWWINDOW:
-            if (wp != FALSE && g_hudWv && !g_hudNavigating && !g_quitting) {
+            if (wp != FALSE && HudMessagingReady()) {
                 SendWebEvent(g_hudWv, "ui-draw-demand", Json(true));
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
@@ -3347,6 +4138,16 @@ LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_EXIT_APP:
             g_quitting = true;
             if (g_quittingEv) SetEvent(g_quittingEv);
+            KillTimer(hwnd, TIMER_IDLE_SUSPEND); g_idleSuspendArmed = false;
+            KillTimer(hwnd, TIMER_IDLE_ACK);
+            KillTimer(hwnd, TIMER_IDLE_DESTROY);
+            KillTimer(hwnd, TIMER_WV_DESTROY_TIMEOUT);
+            KillTimer(hwnd, TIMER_WV_WAKE_WATCHDOG);
+            KillTimer(hwnd, TIMER_WV_CREATE_RETRY);
+            KillTimer(hwnd, TIMER_MGR_CREATE_TIMEOUT);
+            KillTimer(hwnd, TIMER_IDLE_TRAY_POLL); g_idleTrayPollArmed = false;
+            ClearMgrCreating(false);
+            CleanupRetiringWebView();
             CancelAsyncCalls(false);
             DisposeHudLayerHooks();
             g_hotkeys.unregisterAll();
@@ -3557,9 +4358,10 @@ LRESULT CALLBACK MgrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_mgrCtrl) { g_mgrCtrl->Close(); g_mgrCtrl->Release(); g_mgrCtrl = nullptr; }
             if (g_mgrWv) { g_mgrWv->Release(); g_mgrWv = nullptr; }
             g_mgrWnd = nullptr;
+            ClearMgrCreating(false);
             if (!g_quitting && !g_quitAfterManager) {
+                if (g_hudWv && !g_hudNavigating) ExecJs(g_hudWv, "window.OverlayUIHost?.managerClosed?.()");
                 ApplyAll();
-                if (g_hudWv) ExecJs(g_hudWv, "window.OverlayUIHost?.managerClosed?.()");
             }
             return 0;
         default:
@@ -3586,6 +4388,15 @@ void ParseCommandLine(bool& trayOnly, bool& noActivate, std::wstring& testDiagFi
         else if (a == L"--data-dir" && i + 1 < argc) g_overrideDataDir = argv[++i];
         else if (a == L"--user-profile" && i + 1 < argc) g_overrideUserProfile = argv[++i];
         else if (a == L"--test-info" && i + 1 < argc) testDiagFile = argv[++i];
+        else if (a == L"--idle-suspend-ms" && i + 1 < argc) {
+            int v = _wtoi(argv[++i]);
+            if (v >= 200) g_idleSuspendMs = static_cast<UINT>(v);
+            g_testAllowAutoIdle = true;
+        } else if (a == L"--idle-destroy-ms" && i + 1 < argc) {
+            int v = _wtoi(argv[++i]);
+            if (v >= 500) g_idleDestroyMs = static_cast<UINT>(v);
+            g_testAllowAutoIdle = true;
+        }
     }
     LocalFree(argv);
 }
@@ -3628,6 +4439,14 @@ Json HandleTestDiag(const std::string& query) {
             ctx->data["managerReady"] = (g_mgrWv != nullptr);
             ctx->data["bridgePort"] = g_bridgePort;
             ctx->data["version"] = g_payload.version;
+            ctx->data["wvState"] = WvStateName(g_wvState);
+            ctx->data["wvEpoch"] = static_cast<int64_t>(g_wvEpoch);
+            ctx->data["wvNativeSuspended"] = g_wvNativeSuspended;
+            ctx->data["hudPaused"] = g_hudPaused;
+            ctx->data["browserPid"] = static_cast<int64_t>(g_wvBrowserPid);
+            ctx->data["vrConsumerActive"] = g_vrManager.isConsumerActive();
+            ctx->data["trayStatus"] = g_tray.getStatus();
+            ctx->data["hudPowerMode"] = g_hudPowerMode;
             SetEvent(ctx->ev);
         });
         if (WaitForSingleObject(ctx->ev, 5000) == WAIT_OBJECT_0) {
@@ -3635,6 +4454,38 @@ Json HandleTestDiag(const std::string& query) {
         } else {
             out["ok"] = false;
             out["error"] = "status timeout";
+        }
+    } else if (action == "set-visible") {
+        bool vis = (getParam("visible") == "1" || getParam("visible") == "true");
+        PostUiTask([vis] {
+            Json next = g_desktopSettings;
+            next["visible"] = vis;
+            if (StoreDesktopSettings(next)) {
+                if (vis && g_wvState == WvState::Cold) ResetWvCreateBackoff();
+                ApplyAll();
+            }
+        });
+        out["ok"] = true;
+    } else if (action == "reset-gpeak") {
+        PostUiTask([] { ResetGPeak(); });
+        out["ok"] = true;
+    } else if (action == "configure-vr") {
+        std::string mode = getParam("mode");
+        if (mode != "off" && mode != "openxr" && mode != "steamvr") {
+            out["ok"] = false;
+            out["error"] = "invalid vr mode";
+        } else {
+            PostUiTask([mode] {
+                Json vr = VrManager::NormalizeVr(g_desktopSettings.get("vr"));
+                vr["mode"] = mode;
+                Json ds = g_desktopSettings;
+                ds["vr"] = vr;
+                if (StoreDesktopSettings(ds)) {
+                    g_vrManager.configure(vr);
+                    ApplyAll();
+                }
+            });
+            out["ok"] = true;
         }
     } else if (action == "open-manager") {
         std::string page = getParam("page");
@@ -3928,7 +4779,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     g_wheelStore.init(g_payload.appRoot, g_payload.dataRoot);
     g_compHost.init(g_payload.dataRoot);
     g_vrManager.init(g_payload.appRoot, [] {
-        PostUiTask([] { PublishAll(); });
+        PostUiTask([] { ApplyAll(); });
     }, g_jobObject, g_testMode);
     g_fh6Manager.init(
         g_payload.appRoot, g_payload.dataRoot, g_bridgePort,
@@ -4032,8 +4883,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     SetLayeredWindowAttributes(g_hudWnd, 0, g_testMode ? 255 : 0, LWA_ALPHA);
     MARGINS fullGlass{-1, -1, -1, -1};
     DwmExtendFrameIntoClientArea(g_hudWnd, &fullGlass);
-    ShowWindow(g_hudWnd, SW_SHOWNOACTIVATE);
-    g_hudWindowShown = true;
+    if (g_testMode) {
+        ShowWindow(g_hudWnd, SW_SHOWNOACTIVATE);
+        g_hudWindowShown = true;
+    } else {
+        g_hudWindowShown = false;
+    }
 
     // 7. Tray, Global Hotkeys, HUD Taskbar Layer, File Watcher, Timers
     SetTimer(g_hudWnd, TIMER_ASYNC_GC, 500, nullptr);
@@ -4070,26 +4925,34 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         WriteTextAtomic(testInfoFile, info.dump(2), false);
     }
 
-    // 8. Initialize System WebView2 Environment via official WebView2LoaderStatic.lib
-    std::wstring wvData = g_payload.dataRoot + L"\\runtime\\wv2-profile";
-    EnsureDir(wvData);
+    // 8. Persist initial OBS stage before deciding cold-idle vs WebView2 creation
+    SaveSceneToLayout(ComputeDesktopScene(g_desktopSettings, d));
+    PublishObsState();
 
-    auto* envHandler = new EnvHandler();
-    HRESULT hr = CreateSystemWebView2Environment(wvData.c_str(), envHandler);
-    envHandler->Release();
-    if (FAILED(hr)) {
-        ReportError("CreateSystemWebView2Environment failed: hr=" + std::to_string(hr));
+    // Non-tray normal launch (or --open-layout) pre-queues manager intent to avoid an initial pause bounce
+    if ((!g_trayOnly && !g_testMode) || g_openLayout) {
+        g_initialMgrOpened = true;
+        g_pendingWake.wantManager = true;
+        g_pendingWake.managerPage = g_openLayout ? "layout" : "overview";
+        g_pendingWake.activate = !g_noActivate;
+    }
+
+    if (g_trayOnly && !g_openLayout && !HasWebViewDemand()) {
+        // Cold tray startup: zero msedgewebview2.exe until HUD, Manager, or active VR consumer needs it!
+        g_wvState = WvState::Cold;
+        g_hudNavigating = false;
+        g_hudPaused = false;
+        g_hudCtrlVisible = false;
+        g_hudPowerMode = "cold";
         if (!g_testMode) {
-            int btn = MessageBoxW(
-                nullptr,
-                L"未检测到可用的 Microsoft Edge WebView2 运行时。\n\n是否现在打开微软官方下载页面安装 WebView2？",
-                L"SimRacingOverlay", MB_YESNO | MB_ICONERROR);
-            if (btn == IDYES) {
-                ShellExecuteW(nullptr, L"open", L"https://developer.microsoft.com/microsoft-edge/webview2/",
-                              nullptr, nullptr, SW_SHOWNORMAL);
-            }
+            SetWindowPos(g_hudWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            ShowWindow(g_hudWnd, SW_HIDE);
+            g_hudWindowShown = false;
         }
-        PostMessageW(g_hudWnd, WM_EXIT_APP, 0, 0);
+        UpdateVrGate();
+        SyncNativeTrayPollTimer();
+    } else {
+        StartWebViewCreation(true);
     }
 
     MSG msg{};

@@ -6,7 +6,7 @@
 
 ## 1.9.2 更新
 
-- **原生 WebView2 单文件宿主完整重构（`native-v2`）**。以官方 `WebView2LoaderStatic.lib` 与系统 UCRT 静态构建单文件 `SimRacingOverlay.exe`（完整版约 2.67 MiB，去除轮盘/收款码约 1.03 MiB），内嵌采集服务、FH6 旁路、OpenXR 图层与 `--vr-host` 模式；兼容用户目录联接与 Compact OS，支持 WebView2/Bridge 崩溃自愈、无 30s 死超时的常理化 UAC 授权、空闲断流下载、OpenXR 稳定目录热替换，以及 OBS/SimHub 共享目录直连唤醒。 [运行架构](docs/ARCHITECTURE.md) · [构建说明](docs/BUILD.md)
+- **原生 WebView2 单文件宿主完整重构（`native-v2`）**。以官方 `WebView2LoaderStatic.lib` 与系统 UCRT 静态构建单文件 `SimRacingOverlay.exe`（完整版约 2.67 MiB，去除轮盘/收款码约 1.03 MiB），内嵌采集服务、FH6 旁路、OpenXR 图层与 `--vr-host` 模式；支持两阶段 WebView2 待机释放（无画面/无 VR 消费者时自动断流、清画布挂起并在 60s 后彻底释放 `msedgewebview2.exe` 归零，任意入口按需无缝唤醒，待机期间原生维持托盘状态与 `obs-state.json`）与真实 VR 消费者按需供帧（消除空载管道 I/O）；兼容用户目录联接与 Compact OS，支持 WebView2/Bridge 崩溃自愈、无 30s 死超时的常理化 UAC 授权、空闲断流下载、OpenXR 稳定目录热替换，以及 OBS/SimHub 共享目录直连唤醒。 [运行架构](docs/ARCHITECTURE.md) · [构建说明](docs/BUILD.md)
 - **驾驶算法、G 球与组件体验升级**。修复 iRacing 横向裕度条断链、反打救车门控与高下压力量程封顶；新增高低 G 动态自适应非线性 G 球与星芒折面峰值轮廓、推头/甩尾迟滞与三档灵敏度、组件 12 逻辑组聚合与双版算法说明、DirectInput 每轴「反向」开关与静止态按需 RAF 休眠。 [核心驾驶算法 UE](docs/ue/driving-algorithms.md)
 
 ## 1.8.1 更新

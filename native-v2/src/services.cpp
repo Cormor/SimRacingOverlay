@@ -2652,10 +2652,15 @@ bool VrManager::ValidVrPlacement(const Json& input) {
 
 namespace {
 bool IsAllowedVrPhase(const std::string& line) {
-    return line == "openxr-ready" || line == "openxr-legacy" ||
+    return line == "openxr-ready" || line == "openxr-active" || line == "openxr-legacy" ||
            line == "steam-ready" || line == "steam-submitted" ||
            line == "steam-unavailable" || line == "steam-create-failed" ||
            line == "steam-device-failed" || line == "steam-texture-failed";
+}
+
+bool IsActiveVrConsumerPhase(const std::string& line) {
+    return line == "openxr-active" || line == "openxr-legacy" ||
+           line == "steam-ready" || line == "steam-submitted";
 }
 }  // namespace
 
@@ -2800,6 +2805,7 @@ void VrManager::dispose() {
 
 void VrManager::stopChildLocked(bool switching, HANDLE& outProc, HANDLE& outStdoutTh, HANDLE& outStdin) {
     closing_ = switching;
+    consumerActive_ = false;
     hasLastHeader_ = false;
     pendingSend_ = false;
     pendingEpoch_ = 0;
@@ -2831,10 +2837,22 @@ void VrManager::stdoutReaderLoop(HANDLE hRead, uint64_t gen) {
             ChangedCb cb;
             {
                 WinGuard lk(mu_);
-                if (!disposed_ && childGen_ == gen && !closing_ && line != phase_) {
-                    phase_ = line;
-                    notify = true;
-                    cb = onChanged_;
+                if (!disposed_ && childGen_ == gen && !closing_) {
+                    const bool nextConsumer = IsActiveVrConsumerPhase(line);
+                    const bool consumerChanged = (nextConsumer != consumerActive_);
+                    if (line != phase_ || consumerChanged) {
+                        phase_ = line;
+                        if (consumerActive_ && !nextConsumer) {
+                            hasLastHeader_ = false;
+                            pendingSend_ = false;
+                            pendingEpoch_ = 0;
+                            pendingPixels_.clear();
+                            ++key_;
+                        }
+                        consumerActive_ = nextConsumer;
+                        notify = true;
+                        cb = onChanged_;
+                    }
                 }
             }
             if (notify && cb) cb();
@@ -2849,8 +2867,12 @@ void VrManager::stdoutReaderLoop(HANDLE hRead, uint64_t gen) {
         WinGuard lk(mu_);
         if (!disposed_ && childGen_ == gen && !closing_ && wanted_.get("mode").asStr() != "off") {
             phase_ = "host-failed";
+            consumerActive_ = false;
             hasLastHeader_ = false;
             pendingSend_ = false;
+            pendingEpoch_ = 0;
+            pendingPixels_.clear();
+            ++key_;
             retryAtMs_ = GetTickCount64() + 1800;
             if (frameEv_) SetEvent(frameEv_);
             cb = onChanged_;
@@ -2939,6 +2961,7 @@ void VrManager::launchLocked() {
     hStdinWrite_ = stdinW;
     activeMode_ = mode;
     closing_ = false;
+    consumerActive_ = false;
     retryAtMs_ = 0;
     phase_ = "starting";
     uint64_t gen = ++childGen_;
@@ -2968,6 +2991,7 @@ void VrManager::configure(const Json& value) {
         if (wantedMode == "off") {
             retryAtMs_ = 0;
             phase_ = "off";
+            consumerActive_ = false;
             if (hasChild) {
                 closing_ = true;
                 reconcileNeeded_ = true;
@@ -2980,6 +3004,7 @@ void VrManager::configure(const Json& value) {
         } else if (!isInstalled()) {
             retryAtMs_ = 0;
             phase_ = "missing";
+            consumerActive_ = false;
             if (hasChild) {
                 closing_ = true;
                 reconcileNeeded_ = true;
@@ -3045,7 +3070,7 @@ bool VrManager::registerOpenXr(bool enabled, std::string& err) {
 bool VrManager::submitFrame(int epoch, const uint8_t* pixels, size_t len) {
     constexpr size_t kVrBytes = 640u * 640u * 4u;
     WinGuard lk(mu_);
-    if (disposed_ || epoch != key_ || !hStdinWrite_ || closing_ || activeMode_ != wanted_.get("mode").asStr()) return false;
+    if (disposed_ || epoch != key_ || !hStdinWrite_ || closing_ || !consumerActive_ || activeMode_ != wanted_.get("mode").asStr()) return false;
     if (pixels != nullptr && len != kVrBytes) return false;
 
     uint8_t header[56]{};
@@ -3101,7 +3126,12 @@ void VrManager::pause() {
 
 int VrManager::demandEpoch() const {
     WinGuard lk(mu_);
-    return (hProcess_ && !closing_ && !reconcileNeeded_ && activeMode_ == wanted_.get("mode").asStr()) ? key_ : -1;
+    return (hProcess_ && !closing_ && !reconcileNeeded_ && consumerActive_ && activeMode_ == wanted_.get("mode").asStr()) ? key_ : -1;
+}
+
+bool VrManager::isConsumerActive() const {
+    WinGuard lk(mu_);
+    return consumerActive_;
 }
 
 Json VrManager::stateJson() const {
@@ -3152,7 +3182,7 @@ void VrManager::writerLoop() {
                     launchLocked();
                 }
                 notifyCb = onChanged_;
-            } else if (pendingSend_ && hStdinWrite_ && !closing_ && !reconcileNeeded_ &&
+            } else if (pendingSend_ && hStdinWrite_ && !closing_ && !reconcileNeeded_ && consumerActive_ &&
                        pendingGen_ == childGen_ && pendingEpoch_ == key_) {
                 if (DuplicateHandle(GetCurrentProcess(), hStdinWrite_, GetCurrentProcess(), &dupPipe, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
                     std::memcpy(hdr, pendingHeader_, 56);
@@ -3164,7 +3194,7 @@ void VrManager::writerLoop() {
                     doFrame = true;
                 }
             } else if (w == WAIT_TIMEOUT && hasLastHeader_ && hStdinWrite_ && !closing_ && !reconcileNeeded_ &&
-                       activeMode_ == wantedMode) {
+                       consumerActive_ && activeMode_ == wantedMode) {
                 if (DuplicateHandle(GetCurrentProcess(), hStdinWrite_, GetCurrentProcess(), &dupPipe, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
                     std::memcpy(hdr, lastHeader_, 56);
                     gen = childGen_;
@@ -3223,7 +3253,7 @@ void VrManager::writerLoop() {
             WinGuard lk(mu_);
             if (childGen_ == gen && writeOk) {
                 // Only cache lastHeader_ if epoch has not changed (e.g. pause() or configure() did not invalidate it) and not closing
-                if (hasPix && frameEpoch == key_ && !closing_ && !disposed_ && !reconcileNeeded_ &&
+                if (hasPix && frameEpoch == key_ && !closing_ && !disposed_ && !reconcileNeeded_ && consumerActive_ &&
                     activeMode_ == wanted_.get("mode").asStr()) {
                     std::memcpy(lastHeader_, hdr, 56);
                     uint32_t zero = 0, one = 1;

@@ -151,6 +151,9 @@ function observeHardware(meta,channels,now){
    validForMs:meta.validForMs,value:channel?.value,state:channel?.state});
   if(channel?.state==='valid'&&ageMs>=0&&ageMs<meta.validForMs)
    rememberDisplayReading(name,channel.value,now-ageMs);
+  if(name==='steering'&&typeof scheduleRender==='function'){
+   steeringLastAt=now;lastActivityAt=now;scheduleRender();
+  }
  }
 }
 function hardwareValue(name,now){
@@ -218,10 +221,15 @@ function getHardwareStatus(now=performance.now()){
  const devices=(hardwareStatusSample.devices||[]).map(device=>({...device,ageMs:age(device.ageMs)})).filter(device=>fresh(device.ageMs));
  return {hardware:{...hardware,ageMs,channels,current},devices};
 }
+let hostPowerMode='active',steeringStream=null,streamReconnectTimer=null,pollController=null,rafId=0,idleReleaseToken=0;
+if(typeof window!=='undefined')window.__sroPowerMode=hostPowerMode;
 function openSteeringStream(){
- if(typeof EventSource==='undefined')return;
+ if(hostPowerMode!=='active'||typeof EventSource==='undefined')return;
+ if(steeringStream){try{steeringStream.close();}catch{}steeringStream=null;}
  const source=new EventSource('/steering-events');
+ steeringStream=source;
  source.onmessage=event=>{
+  if(hostPowerMode!=='active'||source!==steeringStream)return;
   try{
    const data=JSON.parse(event.data);
    const frame=publishedFrame(data.transport,performance.now());
@@ -873,7 +881,7 @@ function prepareScene(now,preview=null){
 // Three independent clocks: telemetry owns estimation; this 30 Hz fallback owns
 // decoration/deadlines; requestAnimationFrame only submits the newest prepared scene.
 let preparedScene=null,paintPending=false,displayContinuous=false,sceneTimer=null,sceneSignature=null,lastActivityAt=0,steeringLastAt=0;
-function scheduleRender(continuous=false){if(!qa&&!paintPending){paintPending=true;displayContinuous=continuous;requestAnimationFrame(render);}}
+function scheduleRender(continuous=false){if(hostPowerMode!=='active')return;if(!qa&&!paintPending){paintPending=true;displayContinuous=continuous;rafId=requestAnimationFrame(render);}}
 function finishScene(stage,raster,retained,s,online,presented,now,faceKey,dashboardKey,rawGroups,input){
  const jobs=layout.capture?.();
  const keys=Object.fromEntries((jobs||[]).map(j=>[j.id,JSON.stringify([componentKey(j.id,s,online,presented,now,faceKey,dashboardKey,input.assist,input.ball),componentRenderKey(componentFrames[j.id])])]));
@@ -890,7 +898,9 @@ function finishScene(stage,raster,retained,s,online,presented,now,faceKey,dashbo
  scheduleRender();
 }
 function render(at=performance.now()){
+ rafId=0;
  paintPending=false;
+ if(hostPowerMode!=='active')return;
  const continuous=displayContinuous;displayContinuous=false;
  runtimePerf.displayFrames=(runtimePerf.displayFrames||0)+1;
  if(displayLastAt!==null){const dt=at-displayLastAt;if(continuous&&dt<250){runtimePerf.displayElapsed=(runtimePerf.displayElapsed||0)+dt;runtimePerf.slowDisplayFrames=(runtimePerf.slowDisplayFrames||0)+(dt>20?1:0);}}displayLastAt=at;
@@ -941,11 +951,14 @@ window.paintVrHud=(size)=>{
  }finally{ctx.restore();ctx=previous;vrDrawing=false;}
 };
 function queueScene(now=performance.now()){
+ if(hostPowerMode!=='active')return;
  prepareScene(now);
  if(!qa&&typeof clearTimeout==='function'){
   clearTimeout(sceneTimer);
   const idle=!demo&&now-lastInputAt>2000&&now-lastActivityAt>2000;
   sceneTimer=setTimeout(()=>{
+   sceneTimer=null;
+   if(hostPowerMode!=='active')return;
    // No new telemetry: age displayed state without re-running the physical model.
    if(performance.now()-lastInputAt>400&&gBallModel)gBallView=gBallModel.age(performance.now());
    queueScene(performance.now());
@@ -958,9 +971,9 @@ function startSceneClock(){
  layout.onChange?.(()=>{syncFaceLayout();queueScene(performance.now());});
  syncFaceLayout();
  if(typeof addEventListener==='function')addEventListener('resize',()=>queueScene(performance.now()));
- if(typeof window!=='undefined')window.addEventListener('overlay-refresh',()=>{if(componentPaint)componentPaint.invalidate();sceneSignature=null;lastPaintSignature=null;queueScene(performance.now());});
- if(typeof document!=='undefined'){let wasHidden=document.hidden===true;document.addEventListener('visibilitychange',()=>{const recovered=wasHidden&&!document.hidden;wasHidden=document.hidden===true;if(recovered&&!demo&&!qa)resetTransportClock();if(!document.hidden){if(componentPaint)componentPaint.invalidate();sceneSignature=null;lastPaintSignature=null;queueScene(performance.now());}});}
- if(typeof addEventListener==='function')addEventListener('pageshow',event=>{if(event.persisted&&!demo&&!qa)resetTransportClock();});
+ if(typeof window!=='undefined')window.addEventListener('overlay-refresh',()=>{if(hostPowerMode!=='active')return;if(componentPaint)componentPaint.invalidate();sceneSignature=null;lastPaintSignature=null;queueScene(performance.now());});
+ if(typeof document!=='undefined'){let wasHidden=document.hidden===true;document.addEventListener('visibilitychange',()=>{const recovered=wasHidden&&!document.hidden;wasHidden=document.hidden===true;if(hostPowerMode!=='active')return;if(recovered&&!demo&&!qa)resetTransportClock();if(!document.hidden){if(componentPaint)componentPaint.invalidate();sceneSignature=null;lastPaintSignature=null;queueScene(performance.now());}});}
+ if(typeof addEventListener==='function')addEventListener('pageshow',event=>{if(event.persisted&&!demo&&!qa&&hostPowerMode==='active')resetTransportClock();});
  if(demo){
   const sample=()=>{const now=performance.now();state={connected:true,angle:35*Math.sin(now/1800),brake:Math.max(0,Math.sin(now/1300))*100,throttle:Math.max(0,Math.cos(now/1700))*100,buttons:[17,26,54],leds:{buttons:['#56f7fc','#ff3165','#56f7fc','#56f7fc','#56f7fc','#56f7fc','#56f7fc','#56f7fc'],knobs:['#ff3366','#2ee973','#315aff','#ff651c'],rpm:Array.from({length:16},(_,i)=>i<11?'#45f7c0':'#111')},ledSource:'demo'};
    observeSteering(state,now);lastInputAt=now;assistView=assistModel.update(state,now);gBallView=gBallModel?.update(null,now);
@@ -1031,17 +1044,19 @@ function armStreamDeadline(source){
  streamDeadline=setTimeout(()=>loseStream(source),400);
 }
 function schedulePoll(delay=0){
+ if(hostPowerMode!=='active')return;
  if(!streaming&&!polling&&pollTimer===null)pollTimer=setTimeout(poll,delay);
 }
 function loseStream(source){
- if(source!==stream||!source)return;clearTimeout(streamDeadline);source.close();stream=null;const wasOwner=streaming;streaming=false;if(wasOwner){advanceFeed();queueScene(performance.now());}schedulePoll();setTimeout(openStream,1000);
+ if(source!==stream||!source)return;clearTimeout(streamDeadline);streamDeadline=null;source.close();stream=null;const wasOwner=streaming;streaming=false;if(hostPowerMode!=='active')return;if(wasOwner){advanceFeed();queueScene(performance.now());}schedulePoll();clearTimeout(streamReconnectTimer);streamReconnectTimer=setTimeout(openStream,1000);
 }
 function openStream(){
- if(stream||typeof EventSource==='undefined')return;
+ streamReconnectTimer=null;
+ if(hostPowerMode!=='active'||stream||typeof EventSource==='undefined')return;
  try{
   const source=new EventSource('/events');stream=source;armStreamDeadline(source);
   source.onmessage=event=>{
-   if(source!==stream)return;
+   if(hostPowerMode!=='active'||source!==stream)return;
    let incoming;
    try{incoming=JSON.parse(event.data);if(!validSnapshot(incoming))throw Error('Invalid snapshot');}catch{loseStream(source);return;}
    const receivedAt=performance.now();runtimePerf.streamFrames=(runtimePerf.streamFrames||0)+1;
@@ -1050,21 +1065,96 @@ function openStream(){
    consume(incoming,frame.at).catch(recordProcessingError);
   };
   source.onerror=()=>loseStream(source);
- }catch{stream=null;setTimeout(openStream,1000);}
+ }catch{stream=null;if(hostPowerMode==='active'){clearTimeout(streamReconnectTimer);streamReconnectTimer=setTimeout(openStream,1000);}}
 }
 async function poll(){
- pollTimer=null;if(streaming||polling)return;polling=true;
+ pollTimer=null;if(hostPowerMode!=='active'||streaming||polling)return;polling=true;
  const requestAt=performance.now();
  const epoch=feedEpoch,revision=clockRevision,controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),1500);let incoming=null,acceptedEpoch=epoch;
+ pollController=controller;
  try{
-  const r=await fetch('/state',{cache:'no-store',signal:controller.signal});const owned=epoch===feedEpoch&&!streaming;acceptClock(r,requestAt,performance.now(),revision);if(owned)acceptedEpoch=feedEpoch;if(!r.ok)throw Error(r.status);
+  const r=await fetch('/state',{cache:'no-store',signal:controller.signal});const owned=epoch===feedEpoch&&!streaming&&hostPowerMode==='active';acceptClock(r,requestAt,performance.now(),revision);if(owned)acceptedEpoch=feedEpoch;if(!r.ok)throw Error(r.status);
   incoming=await r.json();if(!validSnapshot(incoming))throw Error('Invalid snapshot');
- }catch(e){incoming=null;if(!streaming&&epoch===feedEpoch){runtimePerf.errors++;advanceFeed();state={connected:false,error:'输入服务已断开'};notifyEditorState();gameSteering=null;gBallView=gBallModel?.update(null,performance.now());queueScene(performance.now());}}
- finally{clearTimeout(timeout);}
+ }catch(e){incoming=null;if(hostPowerMode==='active'&&!streaming&&epoch===feedEpoch){runtimePerf.errors++;advanceFeed();state={connected:false,error:'输入服务已断开'};notifyEditorState();gameSteering=null;gBallView=gBallModel?.update(null,performance.now());queueScene(performance.now());}}
+ finally{clearTimeout(timeout);if(pollController===controller)pollController=null;polling=false;}
+ if(hostPowerMode!=='active')return;
  // Network acquisition and calculation failures have different owners.
  // HTTP keeps acquiring the newest input while a model sample is in flight.
  if(incoming&&!streaming&&acceptedEpoch===feedEpoch){const now=performance.now();observeCost('network',now-requestAt);const frame=publishedFrame(incoming.transport,now);if(frame)consume(incoming,frame.at).catch(recordProcessingError);}
- polling=false;schedulePoll(Math.max(0,1000/60-(performance.now()-requestAt)));
+ if(hostPowerMode==='active')schedulePoll(Math.max(0,1000/60-(performance.now()-requestAt)));
+}
+function releaseOffscreenCanvases(){
+ if(canvas){canvas.width=1;canvas.height=1;}
+ if(roundWheelBitmap){roundWheelBitmap.width=0;roundWheelBitmap.height=0;roundWheelBitmap=null;}
+ for(const group of [wheelLayers,vrWheelLayers]){
+  for(const kind of ['photo','lights']){
+   const layer=group[kind];
+   if(layer.bitmap){layer.bitmap.width=0;layer.bitmap.height=0;}
+   layer.bitmap=null;layer.context=null;layer.key=null;layer.density=null;
+  }
+ }
+ if(vrSurface){vrSurface.width=0;vrSurface.height=0;}
+ vrSurface=null;vrContext=null;vrNative=null;
+ componentPaint?.invalidate?.();
+ preparedScene=null;sceneSignature=null;lastPaintSignature=null;
+}
+function pauseHostActivity(mode){
+ hostPowerMode=mode;
+ if(typeof window!=='undefined')window.__sroPowerMode=mode;
+ clearTimeout(streamDeadline);streamDeadline=null;
+ clearTimeout(streamReconnectTimer);streamReconnectTimer=null;
+ if(stream){try{stream.close();}catch{}stream=null;}
+ streaming=false;
+ if(steeringStream){try{steeringStream.close();}catch{}steeringStream=null;}
+ clearTimeout(pollTimer);pollTimer=null;
+ clearTimeout(sceneTimer);sceneTimer=null;
+ try{pollController?.abort();}catch{}pollController=null;
+ try{clockRequest?.abort();}catch{}clockRequest=null;
+ if(rafId&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(rafId);
+ rafId=0;paintPending=false;
+ clearTimedState(performance.now());
+}
+function applyHostPowerState(payload){
+ const mode=typeof payload==='string'?payload:payload?.mode;
+ if(mode==='pause'){
+  idleReleaseToken++;
+  pauseHostActivity('pause');
+  return;
+ }
+ if(mode==='release'){
+  const token=++idleReleaseToken;
+  const seq=payload&&typeof payload==='object'?payload.seq:null;
+  pauseHostActivity('release');
+  const finish=()=>{
+   if(token!==idleReleaseToken||hostPowerMode!=='release')return;
+   releaseOffscreenCanvases();
+   window.desktopOverlay?.ackPowerIdle?.(seq);
+  };
+  if(!processing){finish();return;}
+  const deadline=performance.now()+600;
+  const waitWorker=()=>{
+   if(token!==idleReleaseToken||hostPowerMode!=='release')return;
+   if(!processing){finish();return;}
+   if(performance.now()>=deadline)return;
+   setTimeout(waitWorker,15);
+  };
+  setTimeout(waitWorker,15);
+  return;
+ }
+ if(mode==='active'){
+  idleReleaseToken++;
+  if(hostPowerMode==='active')return;
+  hostPowerMode='active';
+  if(typeof window!=='undefined')window.__sroPowerMode='active';
+  displayLastAt=null;
+  resetTransportClock();
+  sceneSignature=null;lastPaintSignature=null;
+  if(!demo&&!qa){openStream();openSteeringStream();poll();}
+  queueScene(performance.now());
+ }
+}
+if(!demo&&!qa&&typeof window!=='undefined'&&typeof window.desktopOverlay?.onPowerState==='function'){
+ window.desktopOverlay.onPowerState(applyHostPowerState);
 }
 if(!demo&&!qa){openStream();openSteeringStream();poll();}startSceneClock();
 const previewFactory=typeof ComponentPreview!=='undefined'?ComponentPreview.createFactory({

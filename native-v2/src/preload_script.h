@@ -179,6 +179,8 @@ Object.defineProperty(window, 'desktopOverlay', {
     onReference: fn => on('ui-reference', fn),
     onManagerState: fn => on('manager-state', fn),
     onSuspended: fn => on('manager-suspended', fn),
+    onPowerState: fn => on('power-state', fn),
+    ackPowerIdle: seq => send('power-idle-ack', seq),
     getShortcuts: () => invoke('shortcuts-get'),
     setShortcut: (action, accelerator) => invoke('shortcut-set', action, accelerator),
     setShortcutRecording: active => invoke('shortcuts-recording', active),

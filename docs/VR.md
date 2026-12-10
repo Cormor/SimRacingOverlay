@@ -2,8 +2,8 @@
 
 打开 SimRacingOverlay，在 **显示与连接 → VR 叠加** 中选择输出方式，再点 **应用 VR 设置**。VR 独立于桌面 HUD 开关。启用后，头显会显示当前 HUD 布局的透明画面，靠近桌面屏幕边缘的组件也会完整绘制。可以输入宽度、左右、上下、前后和朝向。VR 内的 HUD 只显示，布局仍在桌面管理器编辑。
 
-- **OpenXR（Pimax 等）** 用于 Windows 64 位 OpenXR 游戏的 Direct3D 11 或 12 会话。用 Pimax Dream Air 时，可以继续使用 Pimax OpenXR。首次启用后重启已经打开的 OpenXR 游戏。关闭叠加会停止画面并注销 SimRacingOverlay 的 OpenXR 层。
-- **SteamVR（OpenVR）** 用于由 SteamVR 显示的游戏。先打开 SteamVR 并连接头显，SimRacingOverlay 会连接 SteamVR 的叠加层。SteamVR 自身作为 OpenXR 运行时的游戏也使用这个选项。
+- **OpenXR（Pimax 等）** 用于 Windows 64 位 OpenXR 游戏的 Direct3D 11 或 12 会话。用 Pimax Dream Air 时，可以继续使用 Pimax OpenXR。首次启用后重启已经打开的 OpenXR 游戏。未运行 OpenXR 游戏时仅保持极低开销的消费者等待态，不持续抓帧或占用管道带宽；游戏会话启动后自动唤醒渲染并输出至头显。关闭叠加会停止画面并注销 SimRacingOverlay 的 OpenXR 层。
+- **SteamVR（OpenVR）** 用于由 SteamVR 显示的游戏。先打开 SteamVR 并连接头显，SimRacingOverlay 以后台方式探测连接（不主动拉起未运行的 SteamVR，未连接时不抓帧），连上后自动唤醒渲染并显示叠加层。SteamVR 自身作为 OpenXR 运行时的游戏也使用这个选项。
 
 ## 放置 HUD
 

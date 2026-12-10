@@ -22,6 +22,10 @@
 - **折叠区校验展开**：VR 开启状态下点击「应用 VR 设置」，若折叠区内的角度输入非法（如空串或非数值），自动展开 `[data-settings-disclosure]` 容器、聚焦错误输入框并弹出原生校验提示。
 - **稳定 OpenXR 部署与防死键**：原生宿主将 `SimRacingOpenXR.json` 与 `SimRacingOpenXR.dll` 部署至不含版本哈希的稳定路径（`%LOCALAPPDATA%\Lixing\SimRacingOverlay\openxr\`）；DLL 内容一致时跳过覆写，被运行中 VR 游戏锁定时采用重命名 `.old.<pid>` 热替换，并在启动时清理历史 SRO 哈希目录留下的失效注册表键。SteamVR 与 OpenXR 对齐 sRGB 预乘 Alpha 合成表现。
 - **后台无黑屏切换**：原生宿主切换 OpenXR ↔ SteamVR 或重试时，在后台线程严格等待旧 `--vr-host` 进程完全退出后再启动新进程（防止旧进程退出清零新共享内存 `heartbeat` 且不阻塞 UI 线程），且将 `--vr-host` 纳入主进程 Job 统一管控生命周期；暂停期间（如进入布局编辑）校验 `pendingEpoch_` 防止过期心跳续期导致头显残留旧 HUD。
+- **真实 VR 消费者按需供帧（消除空载 30 MB/s 管道 I/O）**：
+  - `VrManager::demandEpoch()` 仅在存在真实活跃 VR 消费者（`consumerActive_ == true`，对应阶段 `openxr-active` / `openxr-legacy` / `steam-ready` / `steam-submitted`）时返回有效代次；仅启动 `--vr-host` 而无运行中 OpenXR 游戏或未连接 SteamVR 时（`openxr-ready` / `steam-unavailable`），彻底停止前端 30 FPS 640×640 抓帧、`/vr-frame` 管道写入与续租心跳，允许 WebView2 正常进入两阶段待机释放。
+  - **OpenXR 消费者信号**：`SimRacingOpenXR.dll` 通过独立共享内存 `Local\SimRacingOverlay.OpenXR.Consumer.v1`（16 字节时间戳租约 `2500ms`）与唤醒事件 `Local\SimRacingOverlay.OpenXR.DemandEvent.v1` 在受支持 D3D11/D3D12 会话创建、`xrEndFrame` 提交及全部会话销毁时无阻塞脉冲；`--vr-host openxr` 经单一聚合状态机按 `openxr-active > openxr-legacy > openxr-ready` 去重上报并在退回空闲时安全清零帧心跳。
+  - **SteamVR 后台探测与统一去重**：`--vr-host steamvr` 以 `VRApplication_Background` 独立探测 SteamVR 连接（不依赖预存帧消除循环死锁，也不拉起未运行的 SteamVR），未连接时按 `1500ms` 阻塞等待避免空转，全部状态（含 `SteamOverlayHost` 内部与退出失败）统一经单一去重发射器同步，消费者上下线经 `ApplyAll()` 即时唤醒或收敛 WebView2。
 
 ## 4. Forza Horizon 6 遥测接入（直收转发 / 管理员旁路）
 

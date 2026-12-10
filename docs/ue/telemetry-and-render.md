@@ -25,9 +25,14 @@
    - 保持三阶段解耦（Worker 计算 → 场景准备 → RAF 提交）。
    - `finishScene()` 同时校验场景签名变化与转向角变化（`nextAngle !== displayAngle`），保证空闲休眠后 1 秒回正或遥测/手柄转向都能可靠唤醒重绘。
    - 非 QA 模式下，画面静止且无活跃转向输入时立即停止 144/240Hz RAF 空转（降频至 1Hz `sceneTimer` 保活）；`overlay-refresh` 与 `visibilitychange` 恢复时同步清空 `sceneSignature` 与 `lastPaintSignature` 确保立即重绘；唤醒首帧长间隔不污染 `slowDisplayFrames` 性能统计。
+3. **宿主待机电源联动（`power-state` 暂停 / 画布释放 / 热恢复）**：
+   - 前端经 `window.desktopOverlay.onPowerState` 接收 `pause` / `release` / `active` 指令：`pause` 立即关闭 `/events` 与 `/steering-events` 双 SSE（使 `SimRacingBridge.exe` 自动进入零连接阻塞休眠）、取消重连/轮询/rAF/场景定时器并中止在途 `fetch`（`finally` 统一复位 `polling` 标志防锁死），所有定时/绘制入口均受 `hostPowerMode === 'active'` 门控防止自我复活。
+   - `release` 等待在途 Worker 排空（上限 `600ms`，大于 `400ms` Worker 超时）后，先将主画布 `#overlay` 缩至 `1×1`、全部离屏画布（`roundWheelBitmap`、`wheelLayers`、`vrWheelLayers`、`vrSurface`、`ghost`、`sceneCanvas`）置 `.width = .height = 0` 并同步清空缓存对象引用与 `componentPaint.invalidate()`，随后回发 `ackPowerIdle(seq)`。
+   - `active` 恢复时调用 `resetTransportClock()` 清空过期传输时钟锚点，重新建立双 SSE 与按需渲染并在首帧完整重建离屏画布；`vr-capture.js` 与 `ui-host.js` 同步受 `hostPaused` 门控，待机期间停止抓帧与空设备态上报。
 
 ## 4. 验收口径
 
-1. `node src/test_overlay.js`、`node src/test_adaptive_telemetry.js`、`node src/test_algorithm_improvements.js` 与 `node --test tests/public-portable.test.js` 全部通过。
+1. `node src/test_overlay.js`、`node src/test_overlay_stream.js`、`node src/test_render_clocks.js`、`node src/test_face_lifecycle.js`、`node src/test_adaptive_telemetry.js`、`node src/test_algorithm_improvements.js` 与 `node --test tests/public-portable.test.js` 全部通过。
 2. `Bridge.ReadPhysics()` 无持久静态共享内存句柄残留，静止态无 144/240Hz RAF 空转且转向/回正立即唤醒。
-3. `FH6-TELEMETRY.md` 关于 `horizonForwardPort` 的描述与 `Bridge.cs` 实际默认值完全一致。
+3. 待机进入 `pause` / `release` 后无 SSE 活跃连接与 rAF 空转，热恢复后主画布与方向盘/VR 离屏画布完整重建不出现 0×0 空白。
+4. `FH6-TELEMETRY.md` 关于 `horizonForwardPort` 的描述与 `Bridge.cs` 实际默认值完全一致。

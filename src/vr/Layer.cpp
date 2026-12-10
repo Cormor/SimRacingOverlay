@@ -17,6 +17,66 @@
 using Microsoft::WRL::ComPtr;
 
 namespace {
+// Non-blocking consumer activity beacon so SimRacingOverlay only renders/uploads VR frames
+// when an actual supported OpenXR session is active in a game process.
+class ConsumerBeacon {
+    std::mutex initLock;
+    sro::Handle mapping;
+    sro::Handle wakeEvent;
+    sro::ConsumerState* shared = nullptr;
+    ULONGLONG retryAt = 0;
+
+    sro::ConsumerState* ensure() {
+        if (shared) return shared;
+        const auto now = GetTickCount64();
+        const std::lock_guard guard(initLock);
+        if (shared || now < retryAt) return shared;
+        retryAt = now + 500;
+        if (!mapping) {
+            // CreateFileMappingW with ERROR_ALREADY_EXISTS preserves existing content; never zero!
+            mapping.reset(CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                sizeof(sro::ConsumerState), sro::OpenXrConsumerMapping));
+        }
+        if (!wakeEvent) {
+            wakeEvent.reset(CreateEventW(nullptr, FALSE, FALSE, sro::OpenXrWakeEvent));
+        }
+        if (mapping && !shared) {
+            shared = static_cast<sro::ConsumerState*>(
+                MapViewOfFile(mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof(sro::ConsumerState)));
+        }
+        return shared;
+    }
+
+public:
+    ~ConsumerBeacon() {
+        if (shared) {
+            UnmapViewOfFile(shared);
+            shared = nullptr;
+        }
+    }
+
+    void pulse(ULONGLONG& lastBeatMs, bool force = false) {
+        auto* st = ensure();
+        if (!st) return;
+        const auto now = GetTickCount64();
+        const LONG64 cur = InterlockedCompareExchange64(&st->lastActiveMs, 0, 0);
+        if (force || cur == 0 || (now >= lastBeatMs && (now - lastBeatMs) >= 250)) {
+            InterlockedExchange64(&st->lastActiveMs, static_cast<LONG64>(now));
+            lastBeatMs = now;
+            if (wakeEvent) SetEvent(wakeEvent.get());
+        }
+    }
+
+    void clear() {
+        auto* st = ensure();
+        if (!st) return;
+        InterlockedExchange64(&st->lastActiveMs, 0);
+        if (wakeEvent) SetEvent(wakeEvent.get());
+    }
+};
+
+ConsumerBeacon consumerBeacon;
+
 template<typename T>
 T Load(PFN_xrGetInstanceProcAddr get, XrInstance instance, const char* name) {
     PFN_xrVoidFunction function = nullptr;
@@ -379,6 +439,8 @@ private:
         submitted = true;
     }
 public:
+    ULONGLONG lastConsumerBeatMs = 0;
+
     void spaceChange(const XrEventDataReferenceSpaceChangePending& change) {
         if (change.referenceSpaceType != XR_REFERENCE_SPACE_TYPE_LOCAL) return;
         const auto at = std::upper_bound(spaceChanges.begin(), spaceChanges.end(), change.changeTime,
@@ -390,8 +452,10 @@ public:
         if (destroyed) return XR_ERROR_HANDLE_INVALID;
         if (!frame || frame->type != XR_TYPE_FRAME_END_INFO) return next.end(handle, frame);
         updateLocalOrigin(frame->displayTime);
-        if (!frame->layerCount || !frame->layers || frame->layerCount >= maxLayers
-            || unusable || !reader.read(sro::OpenXR)) return next.end(handle, frame);
+        if (!frame->layerCount || !frame->layers || frame->layerCount >= maxLayers || unusable)
+            return next.end(handle, frame);
+        consumerBeacon.pulse(lastConsumerBeatMs, false);
+        if (!reader.read(sro::OpenXR)) return next.end(handle, frame);
         try {
             if (!initialized) {
                 if (!setup()) unusable = true;
@@ -454,8 +518,18 @@ XrResult XRAPI_CALL DestroySession(XrSession session) {
     if (state->destroyed) return XR_ERROR_HANDLE_INVALID;
     state->cleanup();
     const auto result = state->next.destroy(session);
-    const std::lock_guard registry(lock);
-    sessions.erase(session);
+    bool anySupportedLeft = false;
+    {
+        const std::lock_guard registry(lock);
+        sessions.erase(session);
+        for (const auto& entry : sessions) {
+            if (entry.second && entry.second->maxLayers > 0) {
+                anySupportedLeft = true;
+                break;
+            }
+        }
+    }
+    if (!anySupportedLeft) consumerBeacon.clear();
     return result;
 }
 
@@ -506,6 +580,9 @@ XrResult XRAPI_CALL CreateSession(XrInstance instance, const XrSessionCreateInfo
                 && properties.graphicsProperties.maxSwapchainImageWidth >= sro::Size
                 && properties.graphicsProperties.maxSwapchainImageHeight >= sro::Size)
                 state->maxLayers = properties.graphicsProperties.maxLayerCount;
+        }
+        if (state->maxLayers > 0) {
+            consumerBeacon.pulse(state->lastConsumerBeatMs, true);
         }
         const std::lock_guard guard(lock);
         sessions.emplace(*session, state);
