@@ -16,8 +16,18 @@ if (window !== window.top) return;
 const BRIDGE_PORT = )JS" + std::to_string(bridgePort) + R"JS(;
 const expectedA = 'http://127.0.0.1:' + BRIDGE_PORT;
 const expectedB = 'http://localhost:' + BRIDGE_PORT;
-const locOrigin = window.location && window.location.origin;
-if (locOrigin !== expectedA && locOrigin !== expectedB) return;
+const locOrigin = (window.location && window.location.origin) || '';
+const locHref = (window.location && window.location.href) || '';
+let originOk = (locOrigin === expectedA || locOrigin === expectedB);
+if (!originOk && (locHref === 'about:blank' || locHref === '')) {
+  // Same-origin window.open('manager.html?...') runs DocumentCreated on initial about:blank
+  // and reuses that Window global when committing manager.html without re-running preload.
+  try {
+    const opOrigin = window.opener && !window.opener.closed && window.opener.location && window.opener.location.origin;
+    if (opOrigin === expectedA || opOrigin === expectedB) originOk = true;
+  } catch {}
+}
+if (!originOk) return;
 if (window.desktopOverlay && window.__sroNativePreload) return;
 window.__sroNativePreload = true;
 const IPC_PORT = )JS" + std::to_string(ipcPort) + R"JS(;
@@ -262,6 +272,9 @@ if (IS_MANAGER) {
   on('manager-state', applyResizeState);
 
   window.addEventListener('DOMContentLoaded', function() {
+    if ((window.location && window.location.href) === 'about:blank') return;
+    if (window.__sroMgrDomBound) return;
+    window.__sroMgrDomBound = true;
     invoke('manager-state').then(applyResizeState).catch(() => {});
     const BORDER = 6;
     function canResize() {
