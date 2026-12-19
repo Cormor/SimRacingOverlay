@@ -5,7 +5,7 @@
 ## 依据、单位与复用
 
 - 公司 `SoftwareCompany/design/README.md` 的“所有控件与样式先定义”及 `tokens.json` v2。共享定义直接复用，以下明确本项目映射与差异。
-- 通用形态与交互直接依赖随仓固定版本 `src/vendor/lixing-components/`（`LixingComponents` 0.3.0 离线 Web 工件，含 `tokens.css`、`components.css`、`components.js`、`motion.js`、`NOTICE.txt`、`release.json`，打包前由 `tools/package-app.py` 校验文件 SHA-256）。本项目不复制公共控件或手写替代品，通用缺口回到共享库补齐，不把 Racing 专属名称或算法塞进公共库。理论及适用条件见 [UI-BASIS.md](UI-BASIS.md)。共享材质 v1.0 撤回；现行材质为公司 materials 2.3 连续柔光边环，浅色采用 tokens 2.1.0 清亮白金。
+- 通用形态与交互直接依赖随仓固定版本 `src/vendor/lixing-components/`（`LixingComponents` 0.3.4 离线 Web 工件，提交 `2294ab0f9da0138c1c1c90c9bc5aa87a834c1c81`，含 `tokens.css`、`components.css`、`components.js`、`motion.js`、`NOTICE.txt`、`CATALOG.md`、`release.json`，打包前由 `tools/package-app.py` 与 `native-v2/pack_payload.py` 校验文件 SHA-256）。本项目不复制公共控件或手写替代品，通用缺口回到共享库补齐，不把 Racing 专属名称或算法塞进公共库。理论及适用条件见 [UI-BASIS.md](UI-BASIS.md)。共享材质 v1.0 撤回；现行材质为公司 materials 2.3 连续柔光边环，浅色采用 tokens 2.1.0 清亮白金。
 - 几何统一为CSS px／屏幕DIP；DPI只影响物理画布。布局坐标、旋转与缩放继续使用本仓 `layout.js` v3，不因管理窗改变模型。
 - 交互控件通用热区44px；窗口控制另选48×44px，属于本项目自绘桌面标题栏选择，不宣称Windows强制此数值。全部标题栏按钮明确 `no-drag`。
 - 图标统一线性SVG，20px画框、1.5px描边；窗口控制16px图形。不能用“— □ ×”文字串代替按钮设计。
