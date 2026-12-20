@@ -34,10 +34,12 @@
  }
  class Estimator {
   constructor(){this.body=new Chassis.Observer();this.legacyBody=new LegacyChassis.Observer();this.feedbackBody=new Chassis.SlipFeedbackObserver();this.bodyProfile=null;this.reset();}
-  reset(){this.body?.resetTransient();this.legacyBody?.resetTransient();this.history=Array.from({length:4},()=>[]);this.steeringHistory=[];this.lateralResponse=Array(4).fill(null);this.last=null;}
-  pause(){this.reset();this.body?.reset();this.legacyBody?.reset();this.feedbackBody.reset();this.bodyProfile=null;}
+  reset(includeBody=true){if(includeBody){this.body?.resetTransient();this.legacyBody?.resetTransient();this.feedbackBody?.resetMotion();}this.history=Array.from({length:4},()=>[]);this.steeringHistory=[];this.lateralResponse=Array(4).fill(null);this.last=null;}
+  pause(){this.reset(true);this.body?.reset();this.legacyBody?.reset();this.feedbackBody.reset();this.bodyProfile=null;}
   update(s,now,unloaded,steering,loadKnown){
-   if(this.last!==null&&(now<=this.last||now-this.last>WINDOW_MS))this.reset();this.last=now;
+   // Keep 100ms tyre-slope history isolation without prematurely wiping the
+   // 250ms body kinematics observers on 101-250ms sparse gaps.
+   if(this.last!==null&&(now<=this.last||now-this.last>WINDOW_MS))this.reset(now<=this.last||now-this.last>250);this.last=now;
    const g=s.game,speed=Math.abs(g.speedKmh||0)/3.6,rest=speed===0,motion=smooth(speed/3),loadAt=i=>Array.isArray(loadKnown)?!!loadKnown[i]:!!loadKnown;
    // Versioned input contract supplied by an adapter, never inferred from a game name.
    // Existing streams retain the exact pre-DeepSeek observer; the adaptive

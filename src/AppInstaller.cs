@@ -47,7 +47,7 @@ internal static class AppInstaller
     static bool InstalledAt(string root)
     {
         string full = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
-        if (!Directory.Exists(full) || (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) return false;
+        if (!Directory.Exists(full)) return false;
         string file = Path.Combine(full, "runtime", "installed-app.json");
         if (!File.Exists(file)) return false;
         Dictionary<string, object> identity = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));

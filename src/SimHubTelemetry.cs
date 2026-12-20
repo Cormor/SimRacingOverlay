@@ -78,7 +78,10 @@ static class SimHubTelemetry {
  static void Poll(){
   var json=new JavaScriptSerializer();
   var root=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".."));
-  var pluginFile=Path.Combine(root,"runtime","simhub-telemetry.json");
+  var legacyPluginFile=Path.Combine(root,"runtime","simhub-telemetry.json");
+  string profile=Environment.GetEnvironmentVariable("USERPROFILE");
+  string sharedPluginFile=(!string.IsNullOrWhiteSpace(profile)&&Path.IsPathRooted(profile))
+   ?Path.Combine(profile,".lixing","SimRacingOverlay","runtime","simhub-telemetry.json"):null;
   string probePath=null;
   try{probePath="/api/EvaluateStringFormula?interpreter=Javascript&formula="+
    Uri.EscapeDataString(File.ReadAllText(Path.Combine(root,"assets","telemetry-probe.js")));}catch{}
@@ -110,12 +113,17 @@ static class SimHubTelemetry {
      }catch{}
     }
     if(!native){
-     var written=File.GetLastWriteTimeUtc(pluginFile);
+     string activePluginFile=legacyPluginFile;
+     var written=File.Exists(legacyPluginFile)?File.GetLastWriteTimeUtc(legacyPluginFile):DateTime.MinValue;
+     if(sharedPluginFile!=null&&File.Exists(sharedPluginFile)){
+      var sharedWritten=File.GetLastWriteTimeUtc(sharedPluginFile);
+      if(sharedWritten>=written){written=sharedWritten;activePluginFile=sharedPluginFile;}
+     }
      var age=DateTime.UtcNow-written;
-     if(age>=TimeSpan.Zero&&age<TimeSpan.FromSeconds(1)){
+     if(written!=DateTime.MinValue&&age>=TimeSpan.Zero&&age<TimeSpan.FromSeconds(1)){
       channel="plugin";
       if(written!=lastPluginWrite){
-       pluginData=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(pluginFile));
+       pluginData=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(activePluginFile));
        lastPluginWrite=written;
       }
       data=pluginData;

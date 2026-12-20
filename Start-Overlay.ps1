@@ -17,13 +17,22 @@ try {
  $listeners=@(Get-OverlayListener $port);$ownedPids=@($existing.ProcessId)
  if(@($listeners|Where-Object {$_.OwningProcess -notin $ownedPids}).Count){throw "Port $port belongs to another process. Change the port explicitly or stop that process; settings were kept."}
  $started=$null
+ function Start-OverlayHidden([string]$FilePath,[string]$WorkingDirectory){
+  $psi=New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName=$FilePath
+  $psi.WorkingDirectory=$WorkingDirectory
+  $psi.UseShellExecute=$false
+  $psi.CreateNoWindow=$true
+  $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Hidden
+  return [System.Diagnostics.Process]::Start($psi)
+ }
  try {
-  if(!$existing.Count){$started=Start-Process -FilePath $bridge -WorkingDirectory (Split-Path $bridge) -WindowStyle Hidden -PassThru}
+  if(!$existing.Count){$started=Start-OverlayHidden $bridge (Split-Path $bridge)}
   $bridgeId=Wait-OverlayBridge $root $port $started
  } finally {if($started){$started.Dispose()}}
  if($cfg.ledObserver) {
   $observer=Join-Path $root 'runtime\MozaLedObserver.exe'
-  if((Test-Path -LiteralPath $observer) -and !@(Get-OverlayProcesses $root 'observer').Count){Start-Process -FilePath $observer -WorkingDirectory $root -WindowStyle Hidden}
+  if((Test-Path -LiteralPath $observer) -and !@(Get-OverlayProcesses $root 'observer').Count){$obs=Start-OverlayHidden $observer $root;if($obs){$obs.Dispose()}}
  }
  $desktopId=$null
  if(!$NoDesktop) {

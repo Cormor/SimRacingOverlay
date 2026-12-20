@@ -1,6 +1,7 @@
 /runtime/
 /dist/
 /build/
+/native-v2/build/
 /data/
 /local/
 /assets/layout.json

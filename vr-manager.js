@@ -60,6 +60,7 @@
   }));
   const labels = {
     off: 'VR 叠加已关闭。',
+    'openxr-active': '已连接 OpenXR 会话，正在向头显输出 HUD。',
     'openxr-legacy': '当前 OpenXR 会话只支持跟随头显；重启游戏后可固定在空间。',
     'openxr-ready': 'OpenXR 已就绪；请在游戏中确认头显画面。',
     'steam-ready': 'SteamVR 已连接，等待 HUD 画面。',
@@ -73,7 +74,7 @@
     missing: '当前安装缺少 VR 组件。'
   };
 
-  let current, dirty = false, saving = false, restart = false, failure = '', observed = 0;
+  let current, dirty = false, saving = false, restart = false, failure = '';
   function show(value) {
     if (!value) return;
     if (!dirty && !saving) {
@@ -119,6 +120,13 @@
         }
         const details = input.closest('details');
         if (details) details.open = true;
+        const disclosure = input.closest('[data-settings-disclosure]');
+        if (disclosure) {
+          const toggle = disclosure.querySelector('button[aria-expanded]');
+          const fold = disclosure.lastElementChild;
+          if (toggle && fold?.hidden) toggle.click();
+        }
+        input.focus?.();
         input.reportValidity();
         return null;
       }
@@ -168,9 +176,9 @@
       show(current);
     }
   }
-  const unsubscribe = api.onManagerState(state => { observed++; accept(state); });
+  const unsubscribe = api.onManagerState(state => { accept(state); });
   api.getManagerState().then(state => {
-    if (!observed) accept(state);
+    if (!current) accept(state);
   }).catch(error => {
     if (!current) {
       status.textContent = error.message;

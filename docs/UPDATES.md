@@ -2,9 +2,16 @@
 
 管理窗的“版本与更新”页可检查正式版本、下载完整更新或 hotfix、导入本地盘面和算法包。检查只更新页面状态和托盘右上角的更新标记，不自动安装、不弹通知窗口。后台启动 15 秒后检查，此后每 6 小时检查；页面也可主动检查。
 
-正式来源固定为 [Cormor/SimRacingOverlay Releases](https://github.com/Cormor/SimRacingOverlay/releases)。更新服务复用随源码固定的砺行公共组件，沿 Electron 的系统代理通道访问官方资产 API。应用在下载更新前，使用内置公证书检查 `lixing-update-manifest.json` 与 `lixing-update-manifest.sig`，并核对应用、仓库、版本、平台、架构及渠道。完整安装和热更新在应用前再次核对签名和实际资产摘要。托盘只标记已验证的可用版本。发布页入口继续显示普通 GitHub 发布项。已启用的算法与组件保存在本地扩展目录，由当前 Windows 用户权限管理。
+正式来源固定为 [Cormor/SimRacingOverlay Releases](https://github.com/Cormor/SimRacingOverlay/releases)。原生单文件版（`native-v2`）通过系统 WinHTTP（支持系统代理）访问官方资产 API；历史 Electron 版复用随源码固定的砺行公共组件沿系统代理通道访问。应用在下载更新前，使用内置公证书检查 `lixing-update-manifest.json` 与 `lixing-update-manifest.sig`，并核对应用、仓库、版本、平台、架构及渠道。完整安装和热更新在应用前再次核对签名和实际资产摘要。托盘只标记已验证的可用版本。发布页入口继续显示普通 GitHub 发布项。已启用的算法与组件保存在本地扩展目录，由当前 Windows 用户权限管理。
 
 已签清单的 `releaseNotes` 取自仓库 `CHANGELOG.md`。更新页从旧到新显示实际完整安装版本至目标版本之间的记录。发布信息或签名缺失时，可查看 GitHub 发布页，应用内下载和安装不可用。
+
+## 原生单文件版更新（`v1.9.2+`）与历史版本切换
+
+- **`v1.9.2` 及之后（原生单文件免安装版）**：正式 Release 提供 `SimRacingOverlay-<版本>-x64.exe`、`SHA256SUMS.txt`、`lixing-update-manifest.json`、`lixing-update-manifest.sig` 与 `release-certificate.cer`。程序目录无 `runtime\installed-app.json` 时，更新器优先匹配清单中的 `kind: "portable"` 资产，退出前预检当前目录写权限，通过 `--self-replace` 完成原位原子替换与重启（失败时回写 `install-state.json` 并重新拉起原程序）。
+- **`v1.9.0` / `v1.9.1`（早期原生单文件原型）**：尚未内置更新器与 `--self-replace`，请先退出旧版，手动下载 `SimRacingOverlay-1.9.2-x64.exe` 覆盖原文件。
+- **`v1.7.4`–`v1.8.2`（Electron Setup 安装版）**：检查更新时能验签通过并显示新版本提醒与跨版本日志，但因不再发布传统 `Setup.exe`，应用内 `canSetup` 为 `false`（不自动替换）；请按提示手动下载单文件版，退出旧版后直接运行（可按需卸载旧 Setup），配置自动共用保留。
+- **`v1.5.0`–`v1.7.3`（更早 Electron 安装版）**：不支持 schema 2 签名清单，且尚未启用 `%USERPROFILE%\.lixing\SimRacingOverlay` 共享目录；原生单文件版不会自动迁入旧安装目录配置。如需保留旧数据，请退出旧版后先将旧安装目录内的 `settings.json`、`assets\layout.json`、`assets\wheel-packs\`、`assets\components\`、`runtime\desktop.json` 手动复制到 `%USERPROFILE%\.lixing\SimRacingOverlay\`（或先覆盖安装 `v1.8.2` Setup 完成自动迁移），再运行单文件版。
 
 ## 完整更新
 
@@ -57,19 +64,25 @@ python tools/package-hotfix.py --base-version 1.5.0 --version 1.5.1 --files stee
 
 ## 发布者资产
 
-Windows 打包工作流使用精确发布源码构建 Setup，在对应草稿 Release 上传同一组发布资产的两份清单。旧版客户端沿用 schema 1 的 `update-manifest.json`，首次跨到当前签名更新。新版只消费单独命名的 `lixing-update-manifest.json` 及其签名。可选输入 `hotfix_base` 生成一个适配精确基础版本的旧格式算法包；也可以用 `--hotfix` 指定实际盘面或组件 JSON。
+**原生单文件免安装版（`v1.9.2+`）**：在全新输出目录放入 `SimRacingOverlay-<version>-x64.exe`、仅含该 EXE 校验行的 `SHA256SUMS.txt`（严禁收录清单或签名以防循环依赖）以及公开证书 `release-certificate.cer`，然后生成 schema 2 签名清单（`kind: "portable"` + 可选 `kind: "checksums"`）：
+
+```text
+python3 tools/package-hotfix.py --version <version> --portable dist/SimRacingOverlay-<version>-x64.exe --checksums dist/SHA256SUMS.txt --lixing-output dist/lixing-update-manifest.json
+```
+
+**传统 Electron Setup 版（历史兼容）**：Windows 打包工作流使用精确发布源码构建 Setup，在对应草稿 Release 上传同一组发布资产的两份清单。旧版客户端沿用 schema 1 的 `update-manifest.json`，首次跨到当前签名更新。新版只消费单独命名的 `lixing-update-manifest.json` 及其签名。可选输入 `hotfix_base` 生成一个适配精确基础版本的旧格式算法包；也可以用 `--hotfix` 指定实际盘面或组件 JSON。
 
 ```text
 python tools/package-hotfix.py --setup dist/SimRacingOverlay-<version>-Setup.exe --output dist/update-manifest.json --lixing-output dist/lixing-update-manifest.json
 ```
 
-草稿阶段，从同一 Release 下载新清单和清单列出的所有文件（Setup、便携包、校验文件、盘面、过渡清单及适用的热更新）。核对仓库、版本、渠道、平台和架构，并比较每项实际文件的大小及 SHA-256。然后在持有发布证书私钥的 Windows 账户下签署原始清单文件，上传 `lixing-update-manifest.sig`，读回两份签名资产和对应安装包再公开该 Release。签署和任何待签资产替换均在草稿中完成。私钥留在本机证书存储。
+草稿阶段，从同一 Release 下载新清单和清单列出的所有文件（单文件 EXE / Setup、便携包、校验文件、盘面、过渡清单及适用的热更新）。核对仓库、版本、渠道、平台和架构，并比较每项实际文件的大小及 SHA-256。然后在持有发布证书私钥的 Windows 账户下签署原始清单文件，上传 `lixing-update-manifest.sig`，读回两份签名资产和对应安装包再公开该 Release。签署和任何待签资产替换均在草稿中完成。私钥留在本机证书存储。
 
 ```powershell
 ./tools/vendor/update/sign-release.ps1 -Certificate ./tools/vendor/update/release-certificate.cer -Manifest ./dist/lixing-update-manifest.json
 ```
 
-首次安装可从可信渠道取得砺行发行证书，核对证书文件的 SHA-256 为 `18433d307b60c6962508c20e35e36206851bf69e2683a24fa43b2ec689ae69ca`。使用该证书验证发布清单的 RSA-SHA256 分离签名，再核对同一清单中列出的 Setup 大小和 SHA-256。开发者可在发布源码中用固定公共组件的 `verifyManifest` 校验签名与发布身份。更新相关下载缓存位于用户配置目录的 `runtime/updates/`，安装回执仍由执行安装的程序目录保存。
+首次安装可从可信渠道取得砺行发行证书，核对证书文件的 SHA-256 为 `18433d307b60c6962508c20e35e36206851bf69e2683a24fa43b2ec689ae69ca`。使用该证书验证发布清单的 RSA-SHA256 分离签名，再核对同一清单中列出的发布资产大小和 SHA-256。开发者可在发布源码中用固定公共组件的 `verifyManifest` 校验签名与发布身份。更新相关下载缓存位于用户配置目录的 `runtime/updates/`，共享安装回执位于 `%USERPROFILE%\.lixing\SimRacingOverlay\runtime\updates\install-state.json`。
 
 ## 组件、算法、表现、动画与主题扩展
 

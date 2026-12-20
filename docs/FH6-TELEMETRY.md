@@ -12,11 +12,11 @@ SRO 可以直接读取《极限竞速：地平线 6》的 Data Out，也能读�
 
 ### 保留现有游戏设置的旁路采集
 
-在同一页选择「管理员旁路采集」，填写现有 Data Out 的目标端口（Pit House 默认 **20066**）。点击应用时，Windows 可能要求为独立采集程序授权。该方案读取本机数据副本，游戏应直接发往现有接收应用的地址和端口；从直收切换时，请把游戏的 Data Out 改回该目的地。授权成功后，修改端口可直接保存。SRO 重开会保留设置，需要时从页面重新授权。授权取消或采集停止后，SRO 会继续使用其他可用来源。旧配置若已同时开启两种方式，载入时不会自动改写；有新鲜的直收数据时仍优先使用直收。应用其中一种，待其就绪后关闭另一种。
+在同一页选择「管理员旁路采集」，填写现有 Data Out 的目标端口（Pit House 默认 **20066**）。点击应用时，Windows 可能要求为独立采集程序授权；等待授权期间不设 30 秒强制超时，可随时在界面点击「取消等待授权」中止。该方案读取本机数据副本，游戏应直接发往现有接收应用的地址和端口；从直收切换时，请把游戏的 Data Out 改回该目的地。授权成功后，修改端口可直接保存。SRO 重开会保留设置，需要时从页面重新授权。授权取消或采集停止后，SRO 会继续使用其他可用来源。旧配置若已同时开启两种方式，载入时不会自动改写；有新鲜的直收数据时仍优先使用直收。应用其中一种，待其就绪后关闭另一种。
 
 ### 其他现有接入
 
-已由 SimHub 或其他应用接收游戏 UDP 时，可沿用现有配置，或让接收方另转发到 SRO 常规输入 **127.0.0.1:20778**。只需 SRO 接收而无需对外转发时，也可让游戏直接发送到该端口。既有 `horizonForwardPort`（默认 UDP 5300）仍用于额外接收本机 Horizon 数据，不受本页关闭选项影响。
+已由 SimHub 或其他应用接收游戏 UDP 时，可沿用现有配置，或让接收方另转发到 SRO 常规输入 **127.0.0.1:20778**。只需 SRO 接收而无需对外转发时，也可让游戏直接发送到该端口。既有 `horizonForwardPort` 在 `settings.json` 中默认关闭（`0`），仅当手动配置非零端口（如 UDP 5300）时额外监听本机 Horizon 数据，不受本页关闭选项影响。
 
 参见 [Forza Data Out 格式](https://support.forza.net/hc/en-us/articles/51744149102611-Forza-Horizon-6-Data-Out-Documentation)、[MOZA 地平线 6 设置](https://support.mozaracing.com/zh-CN/support/solutions/articles/70000683812-forza-horizon6)与 [SimHub UDP 转发](https://github.com/SHWotever/SimHub/wiki/Sharing-UDP-data-with-other-applications)。
 

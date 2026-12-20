@@ -1,11 +1,23 @@
 #include <windows.h>
 
+#ifndef SRO_VER_COMMA
+#define SRO_VER_COMMA 1,9,2,0
+#endif
+#ifndef SRO_VER_STR
+#define SRO_VER_STR "1.9.2"
+#endif
+
 1 ICON "..\\assets\\app.ico"
-101 RCDATA "build\\payload.cab"
+#ifdef SRO_NOMEDIA_BUILD
+101 RCDATA "build\\payload-nomedia.sro"
+#else
+101 RCDATA "build\\payload.sro"
+#endif
+102 RCDATA "..\\tools\\vendor\\update\\release-certificate.cer"
 
 1 VERSIONINFO
-FILEVERSION 1,9,0,0
-PRODUCTVERSION 1,9,0,0
+FILEVERSION SRO_VER_COMMA
+PRODUCTVERSION SRO_VER_COMMA
 FILEOS 0x40004L
 FILETYPE 0x1L
 BEGIN
@@ -13,13 +25,13 @@ BEGIN
     BEGIN
         BLOCK "080404B0"
         BEGIN
-            VALUE "CompanyName", "Lixing"
-            VALUE "FileDescription", "SimRacingOverlay（单文件轻量版）"
-            VALUE "FileVersion", "1.9.0"
+            VALUE "CompanyName", "砺行"
+            VALUE "FileDescription", "SimRacingOverlay"
+            VALUE "FileVersion", SRO_VER_STR
             VALUE "InternalName", "SimRacingOverlay"
             VALUE "OriginalFilename", "SimRacingOverlay.exe"
             VALUE "ProductName", "SimRacingOverlay"
-            VALUE "ProductVersion", "1.9.0"
+            VALUE "ProductVersion", SRO_VER_STR
         END
     END
     BLOCK "VarFileInfo"

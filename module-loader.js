@@ -1,7 +1,7 @@
 'use strict';
 // One immutable selection is shared by the HUD and its worker for their lifetime.
 (function(root){
- const names=['telemetry-context.js','tyre-response.js','steering-advisor.js','reserve.js','grip.js','handling.js','legacy-chassis-response.js','chassis-response.js','suspension-contact.js','realtime-response.js','feedback-research.js','pedal-traction.js','assist.js','g-ball.js'];
+ const names=['telemetry-context.js','handling.js','legacy-chassis-response.js','chassis-response.js','suspension-contact.js','realtime-response.js','feedback-research.js','pedal-traction.js','assist.js','g-ball.js'];
  const base=new URL('./',root.location.href),params=new URL(root.location.href).searchParams;
  let generation=params.get('modules'),active=null;
  if(generation===null){

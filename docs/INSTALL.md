@@ -1,6 +1,16 @@
-# Windows 安装与复建
+# Windows 安装、交付形态与复建
 
-正式入口是 [Releases](https://github.com/Cormor/SimRacingOverlay/releases) 已发布版本的 `SimRacingOverlay-版本号-Setup.exe`。本文命令以 1.8.1 安装包为例，公开附件以 Releases 为准。双击后选择安装目录并安装；默认位置为当前用户文档目录下的 `AI\Apps\SimRacingOverlay`，无需管理员权限。完成后在开始菜单打开 **SimRacingOverlay**，默认进入管理窗口。安装界面与启动入口均不显示控制台。
+当前项目支持以下 Windows x64 交付形态，二者统一共用当前用户的 `%USERPROFILE%\.lixing\SimRacingOverlay` 配置目录：
+
+1. **原生 WebView2 单文件免安装版（`native-v2`，自 `1.9.x` 起为正式交付形态）**：从 [Releases](https://github.com/Cormor/SimRacingOverlay/releases) 下载 `SimRacingOverlay-1.9.2-x64.exe`（或由仓内 `native-v2\build.bat` 直接从最新源码编译），链接官方 `WebView2LoaderStatic.lib` 与系统 UCRT，免安装即开即用，内嵌 `SimRacingBridge.exe`、`SimRacingHorizonLocalCopy.exe`、`SimRacingOpenXR.dll` 及 `--vr-host` 模式。自 `v1.9.2` 起正式附带 RSA-3072 签名更新清单（`lixing-update-manifest.json` / `.sig`）。
+   - **各版本存量用户升级路径**：
+     - **`v1.9.2` 及之后（原生单文件版）**：后续新版本可在管理窗「版本与更新」内直接验签、下载并通过 `--self-replace` 原位自动升级。
+     - **`v1.9.0` / `v1.9.1`（早期原生单文件原型）**：尚未内置更新器与 `--self-replace`，请先退出旧版，手动下载新单文件覆盖原文件，用户配置自动沿用。
+     - **`v1.7.4`–`v1.8.2`（Electron Setup 安装版）**：检查更新时可验签通过并显示 `v1.9.2` 新版本提醒与跨版本日志，但因自 `1.9.x` 起不再发布 217 MiB 传统 `Setup.exe`，应用内 `canSetup` 为 `false`（不提供自动替换）；请按提示手动下载新单文件，先正常退出旧版（可按需在 Windows「已安装的应用」卸载旧 Setup），直接运行新单文件即可自动沿用 `%USERPROFILE%\.lixing\SimRacingOverlay` 全部配置、布局、盘面与组件。
+     - **`v1.5.0`–`v1.7.3`（更早 Electron 安装版）**：不支持 schema 2 签名清单，且该区间版本尚未启用 `%USERPROFILE%\.lixing\SimRacingOverlay` 共享配置目录；原生单文件版不会自动迁入旧安装目录配置。如需保留旧设置、布局、盘面与组件，请退出旧版后将旧安装目录内的 `settings.json`、`assets\layout.json`、`assets\wheel-packs\`、`assets\components\`、`runtime\desktop.json` 手动复制到 `%USERPROFILE%\.lixing\SimRacingOverlay\`（或先覆盖安装 `v1.8.2` Setup 完成自动迁移），再运行新单文件。
+2. **历史离线 Setup 安装版（Electron，`v1.8.2` 及更早版本）**：历史正式版本的 `SimRacingOverlay-<版本>-Setup.exe` 仍保留在 Releases 供参考，后续版本不再继续构建传统 Setup。
+
+以下为 Setup 安装版与命令行复建细则（以 1.8.1 安装包为例，公开附件以 Releases 为准）。双击 Setup 后选择安装目录并安装；默认位置为当前用户文档目录下的 `AI\Apps\SimRacingOverlay`，无需管理员权限。完成后在开始菜单打开 **SimRacingOverlay**，默认进入管理窗口。安装界面与启动入口均不显示控制台。
 
 日常使用开始菜单和托盘。重复的 `Start.cmd`、`Setup.ps1` 手动入口已移除；升级会删除本安装旧清单已登记的这两个文件。`Start-Overlay.ps1`、`Stop-Overlay.ps1` 是启动器及集成的内部依赖，继续保留。
 

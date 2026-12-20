@@ -1,5 +1,30 @@
 # Windows 构建
 
+## 原生 WebView2 单文件轻量版（`native-v2`）
+
+需要 Windows 10 / 11 x64、Visual Studio 2022 C++ Build Tools（MSVC x64）、Windows 10/11 SDK、.NET Framework 4.x（系统自带 `csc.exe`）、Python 3.11+（仅使用标准库 `lzma`/`hashlib`/`json`），以及仓内已放置的 `runtime/SharpDX.dll`、`runtime/SharpDX.DirectInput.dll` 与 WebView2/LZMA/VR 头文件。
+
+```cmd
+cd /d native-v2
+build.bat
+```
+
+构建脚本执行全链路源码编译与校验，**不从构建机外部已安装目录复制任何采集组件**：
+1. 直接从仓内 `src/*.cs` 现场重新编译 `SimRacingBridge.exe`、`SimRacingHorizonLocalCopy.exe` 与 `OverlayLifecycle.dll`（若本机已装 SimHub 同步编译 `SimRacingOverlay.SimHub.dll`）至 `native-v2\build\staged-runtime\`；`build.bat` 通过 `%~dp0..` 与 `vswhere.exe` 自动探测 MSVC 工具链和最新 Windows SDK，并自动从根 `VERSION` 同步 PE 版本号；
+2. 从 `src/vr/Layer.cpp` 编译瘦身版 `SimRacingOpenXR.dll`（静态 `/MT` + Windows UCRT，零外部 VC++ 运行库依赖）；
+3. 调用 `native-v2\pack_payload.py` 强制核验 `src/vendor/lixing-components/release.json` SHA-256 摘要，剔除已退出的 5 个历史死脚本（保留 `legacy-chassis-response.js` 与 `assets/telemetry-probe.js`），分别打包完整 LZMA1 载荷 `payload.sro` 与去除方向盘/收款码的体积审计载荷 `payload-nomedia.sro`；
+4. 以 `/O1 /Os /GL /GR- /EHs-c- /D_HAS_EXCEPTIONS=0 /D_USE_STD_VECTOR_ALGORITHMS=0 /MT` + 官方 `WebView2LoaderStatic.lib` + `ucrt.lib` + `/OPT:REF /OPT:ICF=10` 编译链接，同时产出：
+   - `native-v2\build\SimRacingOverlay.exe`（完整单文件版，约 2.67 MiB）；
+   - `native-v2\build\SimRacingOverlay-NoMedia.exe`（去除方向盘和收款码净体积审计版，约 1.04 MiB）。
+
+验证命令：
+- 纯 JS 逻辑与算法单测：`node src/test_overlay.js`、`node src/test_adaptive_telemetry.js`、`node src/test_algorithm_improvements.js`、`node --test tests/public-portable.test.js`；
+- 隔离离屏单文件集成验收：通过 `--test-mode --port <独立端口> --user-profile <隔离目录> --data-dir <隔离数据> --app-dir <隔离解压目录> --test-info <信息文件>` 在不干扰用户桌面与已运行实例的前提下完成全页功能与交互验收。
+
+---
+
+## 传统 Electron 版与 Setup 安装包构建
+
 需要 Windows 10 / 11 x64、.NET Framework 4.8（系统组件）、PowerShell 5.1、Python（构建可选灯色观察器时）、已安装的 SimHub SDK。
 
 1. 将 SharpDX 4.2.0 的 `SharpDX.dll`、`SharpDX.DirectInput.dll` 放入 `runtime`。

@@ -42,7 +42,7 @@ document.getElementById("deviceView").insertAdjacentHTML(
       <section class="lx-surface card" aria-labelledby="bindingsTitle">
         <h2 id="bindingsTitle">轴绑定</h2>
         <p class="muted" id="learningHelp">
-          每次只操作一个轴。转向：转到左右尽头；踏板或手刹：从松开到满行程。同型号设备更换 USB
+          每次只操作一个轴。转向：转到左右尽头；踏板或手刹：从松开到满行程。若输出方向相反可勾选对应轴的“反向”。同型号设备更换 USB
           口后，请重新确认绑定。
         </p>
         <label class="lx-field steering-range">

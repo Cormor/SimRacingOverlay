@@ -14,6 +14,9 @@
 namespace sro {
 constexpr wchar_t FrameMapping[] = L"Local\\SimRacingOverlay.VR.Frame.v2";
 constexpr wchar_t FrameMutex[] = L"Local\\SimRacingOverlay.VR.Lock.v2";
+constexpr wchar_t OpenXrConsumerMapping[] = L"Local\\SimRacingOverlay.OpenXR.Consumer.v1";
+constexpr wchar_t OpenXrWakeEvent[] = L"Local\\SimRacingOverlay.OpenXR.DemandEvent.v1";
+constexpr uint64_t ConsumerLeaseMs = 2500;
 constexpr uint32_t Signature = 0x32524f53; // SOR2
 constexpr uint32_t Size = 640;
 constexpr uint32_t RowBytes = Size * 4;
@@ -23,6 +26,12 @@ constexpr uint32_t OpenXR = 1;
 constexpr uint32_t SteamVR = 2;
 constexpr uint32_t Head = 0;
 constexpr uint32_t Fixed = 1;
+
+struct ConsumerState {
+    volatile LONG64 lastActiveMs;
+    volatile LONG64 reserved;
+};
+static_assert(sizeof(ConsumerState) == 16);
 
 struct Header {
     uint32_t signature;

@@ -172,7 +172,6 @@ class Bridge {
    var opened=new Dictionary<Guid,OpenedController>();
    var attached=NoControllers;
    long sequence=0;
-   const int maxAcquisitionRetries=3;
    int acquisitionRetries=0;
    double lastAcquisition=double.NegativeInfinity;
    while(true){
@@ -182,9 +181,10 @@ class Bridge {
     try{
      var latest=discoveredControllers;
      bool topologyChanged=latest!=null&&!ReferenceEquals(latest,attached);
-     bool retry=opened.Count<attached.Length&&acquisitionRetries<maxAcquisitionRetries&&started-lastAcquisition>=1500;
+     double retryBackoffMs=Math.Min(10000.0,1500.0*Math.Pow(1.6,Math.Min(acquisitionRetries,5)));
+     bool retry=opened.Count<attached.Length&&started-lastAcquisition>=retryBackoffMs;
      if(topologyChanged||retry){
-      acquisitionRetries=topologyChanged?0:acquisitionRetries+1;
+      acquisitionRetries=topologyChanged?0:Math.Min(acquisitionRetries+1,10);
       attached=latest;lastAcquisition=started;UpdateControllers(direct,opened,attached);
       if(opened.Count==attached.Length)acquisitionRetries=0;
      }
@@ -275,11 +275,13 @@ class Bridge {
     static object ReadPhysics() {
         try {
             using(var m=MemoryMappedFile.OpenExisting("Local\\acpmf_physics",MemoryMappedFileRights.Read))
-            using(var v=m.CreateViewAccessor(0,800,MemoryMappedFileAccess.Read)) {
+            using(var v=m.CreateViewAccessor(0,0,MemoryMappedFileAccess.Read)) {
+                int len=(int)Math.Min(800,v.Capacity);
+                if(len<4)return ReportPhysics(physicsSession.Current((long)ClockMs()),(long)ClockMs(),error:"physics-read-error");
                 // A single copy prevents fields from being read across different physics packets.
-                var data=new byte[800];bool coherent=false;
+                var data=new byte[len];bool coherent=false;
                 for(int attempt=0;attempt<3;attempt++) {
-                    int before=v.ReadInt32(0);v.ReadArray(0,data,0,data.Length);
+                    int before=v.ReadInt32(0);v.ReadArray(0,data,0,len);
                     if(before==I(data,0)&&before==v.ReadInt32(0)){coherent=true;break;}
                 }
                 var observed=(long)ClockMs();
@@ -380,13 +382,11 @@ class Bridge {
    parts[1].Equals("modules",StringComparison.OrdinalIgnoreCase)||
    parts[1].Equals("components",StringComparison.OrdinalIgnoreCase));
   if(!new[]{".html",".js",".css",".svg",".png"}.Contains(ext)&&!(assets&&ext==".json"))return null;
-  string file=Path.Combine(configured?profile:root,Path.Combine(parts));
+  string baseDir=Path.GetFullPath(configured?profile:root);
+  string file=Path.GetFullPath(Path.Combine(baseDir,Path.Combine(parts)));
+  string prefix=baseDir.EndsWith(Path.DirectorySeparatorChar.ToString(),StringComparison.Ordinal)?baseDir:baseDir+Path.DirectorySeparatorChar;
+  if(!file.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))return null;
   if(!File.Exists(file))return null;
-  if(configured) {
-   for(string part=file;!String.IsNullOrEmpty(part);part=Path.GetDirectoryName(part)){
-    if((File.GetAttributes(part)&FileAttributes.ReparsePoint)!=0)return null;
-   }
-  }
   return file;
  }
  static void Serve(TcpClient c){using(c)try{c.ReceiveTimeout=3000;c.SendTimeout=3000;using(var stream=c.GetStream()){var bytes=new System.Collections.Generic.List<byte>();while(bytes.Count<16384){int b=stream.ReadByte();if(b<0)return;bytes.Add((byte)b);int n=bytes.Count;if(n>=4&&bytes[n-4]==13&&bytes[n-3]==10&&bytes[n-2]==13&&bytes[n-1]==10)break;}var lines=Encoding.ASCII.GetString(bytes.ToArray()).Split(new[]{"\r\n"},StringSplitOptions.None);var request=lines[0].Split(' ');if(request.Length<2)return;string method=request[0],url=request[1].Split('?')[0];var headers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);foreach(string l in lines.Skip(1)){int i=l.IndexOf(':');if(i>0)headers[l.Substring(0,i)]=l.Substring(i+1).Trim();}if(method=="GET"&&(url=="/events"||url=="/steering-events")){c.NoDelay=true;(url=="/events"?events:steeringEvents).Serve(stream);return;}byte[] data;string type="application/json; charset=utf-8",status="200 OK";
@@ -646,7 +646,7 @@ sealed class WatchedFile : IDisposable {
     reconnect=false;
    }catch{timer.Change(1000,Timeout.Infinite);}
   }
-  if(!read()&&!reconnect&&retries++<2)timer.Change(150,Timeout.Infinite);
+  if(!read()&&!reconnect&&retries<6){int delay=Math.Min(2000,100*(1<<retries));retries++;timer.Change(delay,Timeout.Infinite);}
  }}
  public void Dispose(){lock(gate){
   disposed=true;timer.Dispose();

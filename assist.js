@@ -157,17 +157,18 @@
    this.contact=new Suspension.Contact();this.feedback=new Feedback.Observer({steering:'state',pedals:null});this.pedalTraction=new PedalTraction.Observer();this.lateralSlip=new LateralSlipState();this.frontSteeringResponse=new FrontSteeringResponse();
    let runtime=root.ComponentRuntime;
    if(typeof module!=='undefined'&&module.exports){runtime=require('./component-runtime');if(!runtime.get('component','throttle'))require('./component-builtins').install(runtime,PedalTraction);}
-   this.components=runtime?new runtime.Algorithms(componentSelection):null;this.reset();
+   this.components=runtime?new runtime.Algorithms(componentSelection):null;this.componentSelection=this.components?.selection||componentSelection||{};this.reset();
   }
   dispose(){this.components?.dispose();}
-  reset(){this.components?.reset();this.handling=new Handling();this.grip=new Grip.Estimator();this.feedback.reset();this.pedalTraction.reset();this.lateralSlip.reset();this.frontSteeringResponse.reset();this.contact?.reset();this.packet=null;this.advance=null;this.car=null;this.source=null;this.epoch=undefined;this.sourceTime=null;this.loadSupport=[false,false,false,false];this.loadState=Array.from({length:4},()=>({unloaded:false,transition:null}));this.samples=[];this.filtered={};this.cues={};this.trend={candidate:null,since:null,active:null};this.neutral=true;this.view={fresh:false,unloaded:[false,false,false,false]};}
+  reset(){this.components?.reset();this.handling=new Handling();this.grip=new Grip.Estimator();this.feedback.reset();this.pedalTraction.reset();this.lateralSlip.reset();this.frontSteeringResponse.reset();this.contact?.reset();this.packet=null;this.advance=null;this.car=null;this.vehicleId=null;this.source=null;this.epoch=undefined;this.sourceTime=null;this.loadSupport=[false,false,false,false];this.loadState=Array.from({length:4},()=>({unloaded:false,transition:null}));this.samples=[];this.filtered={};this.cues={};this.trend={candidate:null,since:null,active:null};this.neutral=true;this.view={fresh:false,unloaded:[false,false,false,false]};}
   update(s,now){
    if(!Number.isFinite(now)||now<0){this.car=null;this.reset(0);return this.view;}
    let g=s?.game;
    if(!s?.connected||!g?.available||g.paused===true||g.inMenu===true||!Number.isInteger(g.packet)||!Array.isArray(g.wheels)||g.wheels.length!==4){this.reset(now);return this.view;}
-   if((this.car!==null&&this.car!==g.carModel)||(this.source!==null&&this.source!==g.source)||(this.epoch!==undefined&&this.epoch!==g.streamEpoch)||(Number.isFinite(this.sourceTime)&&Number.isFinite(g.sampleTime)&&g.sampleTime<this.sourceTime))this.reset(now);
+   const vehicleId=g.vehicleIdentity==null?null:typeof g.vehicleIdentity==='string'?g.vehicleIdentity:JSON.stringify(g.vehicleIdentity);
+   if((this.car!==null&&this.car!==g.carModel)||(this.vehicleId!==null&&vehicleId!==null&&this.vehicleId!==vehicleId)||(this.source!==null&&this.source!==g.source)||(this.epoch!==undefined&&this.epoch!==g.streamEpoch)||(Number.isFinite(this.sourceTime)&&Number.isFinite(g.sampleTime)&&g.sampleTime<this.sourceTime))this.reset(now);
    this.epoch=g.streamEpoch;this.sourceTime=g.sampleTime;
-   this.car=g.carModel;this.source=g.source;
+   this.car=g.carModel;this.vehicleId=vehicleId;this.source=g.source;
    if(g.packet===this.packet){
     if(this.advance!==null&&now-this.advance>400){this.grip.pause();this.view={fresh:false,unloaded:[false,false,false,false]};this.samples=[];this.filtered={};this.cues={};this.trend={candidate:null,since:null,active:null};}
     return this.view;
@@ -230,9 +231,18 @@
    if(steering){steering.trend=null;steering.gripAssessment='unavailable';steering.unloaded=unloaded.some(Boolean);}
    // Physics derivatives use the producer clock; arrival time only owns freshness/UI.
    const grip=this.grip.update(s,Number.isFinite(g.sampleTime)?g.sampleTime:now,unloaded,steering,loadKnownWheels);
-   const lateralSlip=this.lateralSlip.update(g,unloaded,loadKnownWheels).map((value,i)=>
-    value??(unloaded[i]?null:grip.vehicleResponse?.lateralRemaining?.[i]??null));
-   const frontResponse=this.frontSteeringResponse.update(g,raw,unloaded,s.handbrake,now);
+   const lateralAlgo=this.componentSelection?.frontResponse?.algorithm||this.componentSelection?.rearResponse?.algorithm;
+   let usedChassisBalance=false;
+   const lateralSlip=this.lateralSlip.update(g,unloaded,loadKnownWheels).map((value,i)=>{
+    const w=g.wheels[i];
+    if(unloaded[i]||w?.contact===false||w?.grounded===false||(loadKnownWheels[i]&&w?.load<40))return null;
+    const vr=grip.vehicleResponse;
+    const bodyFallback=vr?.lateralRemaining?.[i]??(i<2?vr?.frontRemaining:vr?.rearRemaining);
+    if(lateralAlgo==='lateral.chassis-balance'&&Number.isFinite(bodyFallback)){usedChassisBalance=true;return bodyFallback;}
+    if(value!==null)return value;
+    return Number.isFinite(bodyFallback)?bodyFallback:null;
+   });
+   const frontResponse=lateralAlgo==='lateral.slip-only'||usedChassisBalance?null:this.frontSteeringResponse.update(g,raw,unloaded,s.handbrake,now);
    if(steering)steering.gripAssessment=grip.available?'estimated':grip.reason;
    const feedback=this.feedback.update(s,Number.isFinite(g.sampleTime)?g.sampleTime:now,unloaded,steering,loadKnownWheels,grip.vehicleResponse,now);
    const traction=this.pedalTraction.update(s,unloaded,now);
@@ -256,7 +266,8 @@
      if(Number.isFinite(value)&&Math.abs(value)<10){this.filtered.decel=value;if(g.brake>.05&&g.speedKmh>5)decel=this.filtered.decel;}
     }
    }else{this.samples=[];delete this.filtered.decel;}
-   this.view={fresh:true,packet:g.packet,telemetryTime:g.sampleTime,processedAt:now,loadKnown,loadKnownWheels,unloaded,contact,steering,lateral,lateralSlip,frontResponse,drive,brake,decel,grip,feedback,components};this.view.handling=this.handling.update(s,now,this.view);return this.view;
+   const handlingAlgo=this.componentSelection?.handling?.algorithm;
+   this.view={fresh:true,packet:g.packet,telemetryTime:g.sampleTime,processedAt:now,loadKnown,loadKnownWheels,unloaded,contact,steering,lateral,lateralSlip,frontResponse,drive,brake,decel,grip,feedback,components,algorithmSelection:this.componentSelection};this.view.handling=this.handling.update(s,now,this.view,handlingAlgo);return this.view;
   }
  }
  const api={Model,geometry};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.DrivingAssist=api;
