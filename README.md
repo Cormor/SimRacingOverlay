@@ -6,7 +6,8 @@
 
 ## 1.9.2 更新
 
-- **原生 WebView2 单文件宿主完整重构（`native-v2`）**。以官方 `WebView2LoaderStatic.lib` 与系统 UCRT 静态构建单文件 `SimRacingOverlay.exe`（完整版约 2.67 MiB，去除轮盘/收款码约 1.03 MiB），内嵌采集服务、FH6 旁路、OpenXR 图层与 `--vr-host` 模式；支持两阶段 WebView2 待机释放（无画面/无 VR 消费者时自动断流、清画布挂起并在 60s 后彻底释放 `msedgewebview2.exe` 归零，任意入口按需无缝唤醒，待机期间原生维持托盘状态与 `obs-state.json`）与真实 VR 消费者按需供帧（消除空载管道 I/O）；兼容用户目录联接与 Compact OS，支持 WebView2/Bridge 崩溃自愈、无 30s 死超时的常理化 UAC 授权、空闲断流下载、OpenXR 稳定目录热替换，以及 OBS/SimHub 共享目录直连唤醒。 [运行架构](docs/ARCHITECTURE.md) · [构建说明](docs/BUILD.md)
+- **原生 WebView2 单文件宿主完整重构（`native-v2`）**。以官方 `WebView2LoaderStatic.lib` 与系统 UCRT 静态构建单文件 `SimRacingOverlay-1.9.2-x64.exe`（完整版约 2.70 MiB，去除轮盘/收款码约 1.06 MiB），内嵌采集服务、FH6 旁路、OpenXR 图层与 `--vr-host` 模式；支持两阶段 WebView2 待机释放（无画面/无 VR 消费者时自动断流、清画布挂起并在 60s 后彻底释放 `msedgewebview2.exe` 归零，任意入口按需无缝唤醒，待机期间原生维持托盘状态与 `obs-state.json`）与真实 VR 消费者按需供帧（消除空载管道 I/O）；兼容用户目录联接与 Compact OS，支持 WebView2/Bridge 崩溃自愈、同源管理窗 `about:blank` 预加载修复、无 30s 死超时的常理化 UAC 授权、空闲断流下载、OpenXR 稳定目录热替换，以及 OBS 脚本 `obs-overlay.lua` 无黑框静默拉起与 SimHub 共享目录直连唤醒。 [运行架构](docs/ARCHITECTURE.md) · [构建说明](docs/BUILD.md)
+- **离线组件库升级与正式签名自更新**。管理界面随包静态资产升级至 **LixingComponents 0.3.4**（单次滚轮与中键无缝嵌套滚动、缩放/滚动浮层清退、窄窗加固），并自 `v1.9.2` 起随 Release 正式附带 RSA-3072 签名清单（`lixing-update-manifest.json` / `.sig`），原生单文件版支持应用内验签并通过 `--self-replace` 原位自动升级。 [更新说明](docs/UPDATES.md)
 - **驾驶算法、G 球与组件体验升级**。修复 iRacing 横向裕度条断链、反打救车门控与高下压力量程封顶；新增高低 G 动态自适应非线性 G 球与星芒折面峰值轮廓、推头/甩尾迟滞与三档灵敏度、组件 12 逻辑组聚合与双版算法说明、DirectInput 每轴「反向」开关与静止态按需 RAF 休眠。 [核心驾驶算法 UE](docs/ue/driving-algorithms.md)
 
 ## 1.8.1 更新
@@ -21,9 +22,11 @@
 
 ## 安装与使用
 
-1. 在 [GitHub Releases](https://github.com/Cormor/SimRacingOverlay/releases) 选择所需交付形态：
-   - **Windows 正式安装版**（`SimRacingOverlay-<版本>-Setup.exe`）：包含离线运行环境，双击可选安装目录并在开始菜单创建 **SimRacingOverlay** 入口（截至当前正式签发安装版以 Releases 中含 `Setup.exe` 及签名清单的版本为准）；
-   - **原生 WebView2 单文件免安装版（`native-v2`）**：仓内 `native-v2\build.bat` 可直接从源码编译单文件 `SimRacingOverlay.exe`（含全量盘面与收款码约 2.67 MiB；去除盘面与收款码约 1.03 MiB，零第三方 VC++ 运行库依赖，通过官方 `WebView2LoaderStatic.lib` 调用 Windows 10/11 系统 WebView2 运行时）。在发布附带正式签名清单的版本前，旧安装版的应用内更新器不会自动升级至该单文件形态。
+1. 在 [GitHub Releases](https://github.com/Cormor/SimRacingOverlay/releases) 下载 **`SimRacingOverlay-1.9.2-x64.exe`**（原生 WebView2 单文件免安装版，完整版约 2.70 MiB，零第三方 VC++ 运行库依赖，通过官方 `WebView2LoaderStatic.lib` 调用 Windows 10/11 系统 WebView2 运行时，并附带 RSA-3072 签名更新清单）。自 `1.9.x` 起全面转向原生单文件交付，不再构建 217 MiB 传统 Electron Setup。
+   - **`v1.9.2` 及之后（原生单文件版）**：后续新版本可在管理窗「版本与更新」内直接验签、下载并通过 `--self-replace` 原位自动升级。
+   - **`v1.9.0` / `v1.9.1`（早期原生单文件原型）**：尚未内置更新器与 `--self-replace`，请先退出旧版，手动下载 `SimRacingOverlay-1.9.2-x64.exe` 覆盖原文件，用户配置自动沿用。
+   - **`v1.7.4`–`v1.8.2`（Electron Setup 安装版）**：检查更新时可验签通过并显示 `v1.9.2` 新版本提醒与跨版本日志，但因不再发布传统 `Setup.exe`，应用内不提供一键替换；请按提示打开发布页手动下载 `SimRacingOverlay-1.9.2-x64.exe`，先退出旧版（可按需在 Windows「已安装的应用」卸载旧 Setup），直接运行新单文件即可自动沿用全部配置、布局、盘面与组件。
+   - **`v1.5.0`–`v1.7.3`（更早 Electron 安装版）**：不支持 schema 2 签名清单，手动下载 `SimRacingOverlay-1.9.2-x64.exe`、退出旧版后直接运行即可迁移沿用配置。
 2. 启动后默认打开管理窗口，日常也可通过系统托盘单击打开管理窗口，右键菜单控制 HUD 显隐、布局编辑或退出叠加程序。关闭管理窗口后，HUD 和采集服务继续在后台运行。
 3. 在「设备输入」里确认方向盘、踏板与手刹读数；需要绑定时可学习对应轴行程，并按轴勾选「反向」修正极性，采用后点击保存设备设置。方向盘、踏板和手刹可以来自不同的 DirectInput 设备。
 4. 按默认快捷键 **Ctrl+Alt+M** 进入或完成布局编辑。拖动、右下角等比缩放或旋转组件，可按需调整显示器、显隐和透明度。「显示与连接」可修改或取消布局编辑、HUD 显隐和重置 G 峰值的快捷键，也可配置 VR、Forza Horizon 6 与复制 OBS 浏览器源地址。

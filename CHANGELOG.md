@@ -6,12 +6,17 @@
 
 ### Feature · 新功能
 
-- **原生 C++20 WebView2 单文件宿主完整模块化重构（`native-v2`）**：以官方 `WebView2LoaderStatic.lib` 替换私有导出，内嵌固实 LZMA1 载荷与全部运行时组件（完整版约 2.67 MiB，零外部 VC++ DLL 依赖）；将 VR 辅助进程合并为 `--vr-host` 模式并纳入主进程 Job 管控，补全管理窗口 `window.opener`、全部 53 个桌面接口、无边框 8 向缩放、`WM_DPICHANGED`、多屏 `WINDOWPLACEMENT` 与 `--open-layout` 唤醒。
+- **原生 C++20 WebView2 单文件宿主完整模块化重构（`native-v2`）**：以官方 `WebView2LoaderStatic.lib` 替换私有导出，内嵌固实 LZMA1 载荷与全部运行时组件（零外部 VC++ DLL 依赖）；将 VR 辅助进程合并为 `--vr-host` 模式并纳入主进程 Job 管控，补全管理窗口 `window.opener`、全部 53 个桌面接口、无边框 8 向缩放、`WM_DPICHANGED`、多屏 `WINDOWPLACEMENT` 与 `--open-layout` 唤醒。
+- **两阶段 WebView2 待机释放与真实 VR 消费者按需供帧**：无可见画面与 VR 消费者时立即断流暂停，3 秒后轻度挂起释放画布、60 秒后彻底销毁归零 `msedgewebview2.exe`；`--tray` 冷启动即零 WebView2 驻留并由原生 1200ms 轮询维持托盘状态与 `obs-state.json`；OpenXR 共享内存租约+事件与 SteamVR 探测去重消除空载管道 I/O。
+- **离线管理界面组件升级至 LixingComponents 0.3.4**：随包静态资产锁定 `0.3.4`（`2294ab0`），支持单次滚轮与鼠标中键无缝嵌套滚动、视口缩放与滚动浮层即刻清退及窄窗响应式加固。
+- **原生单文件正式接入 RSA-3072 签名自更新**：`v1.9.2` 起随 Release 附带 `lixing-update-manifest.json` / `.sig` 签名清单（`kind: "portable"`），单文件版可在管理窗「版本与更新」内直接验签、下载并通过 `--self-replace` 原位升级。
 - **驾驶算法与组件样式全面升级**：修复 iRacing 横向裕度条断链空白、反打救车门控 `pathReversed`、缺 `steeringWheelAngle` 自适应推头、100ms 稀疏断流误重置、湿地 `aPeak` 二次打折与自行车模型速度分量误差；推出高低 G 动态自适应非线性 G 球与星芒折面峰值轮廓（开放外沿锐度/折角密度滑块）、推头/甩尾迟滞与三档灵敏度、组件 12 组聚合与双版算法说明、DirectInput 每轴「反向」控制与按需 RAF 渲染休眠。
 - **插件与运行生态闭环**：`SimHubPlugin.cs`、`SimHubTelemetry.cs` 与 `obs-overlay.lua` 统一经共享目录 `%USERPROFILE%\.lixing\SimRacingOverlay\runtime\` 互通并支持直接无窗拉起单文件 `SimRacingOverlay.exe`；补齐 8 份 `docs/ue/` 模块级 UE 规范文档。
 
 ### Bugfix · 修复
 
+- **修复 OBS 脚本 `obs-overlay.lua` 启动叠加层时的控制台闪窗**：改用 LuaJIT FFI 调用 Win32 `CreateProcessW`（`CREATE_NO_WINDOW` / `CREATE_NEW_PROCESS_GROUP` / `SW_HIDE`）静默无窗拉起程序或兼容回退脚本。
+- **修复同源管理窗口初始 `about:blank` 预加载注入与绑定幂等性**：在 `preload_script.h` 允许同源 `window.opener` 的初始 `about:blank` 注入并跳过重复绑定。
 - **移除过度防御与人为硬超时**：取消 C++/C# 侧对用户合法符号链接、目录联接（`mklink /J`）、NTFS 卷挂载点、OneDrive 与 Compact OS（WOF）文件的一刀切拒绝；移除 FH6 管理员旁路与互切的 30 秒 UAC 死超时并在管理页提供「取消等待授权」按钮；HTTPS 下载改为真实空闲断流超时；本地导入文件对话框移至独立 STA 线程不再阻塞 UI 与 240 秒超时。
 - **修通 FH6 旁路、升级与 OpenXR 接缝**：`SimRacingHorizonLocalCopy.exe` 改用 Bridge 直接父进程与启动时间校验（兼容便携任意路径与旧 Electron 路径），DataPipe ACL 放行 `BuiltinAdministrators`；更新器区分安装版/便携版、`install-state.json` 统一落共享目录、便携版预检目录写权限并在 `--self-replace` 失败时回写错误并重拉旧版；OpenXR 图层部署至无哈希稳定目录，支持被游戏锁定时 `.old` 热替换与启动清理旧死键，SteamVR 对齐 sRGB 预乘 Alpha。
 - **稳定性与性能加固**：补齐 WebView2 `add_ProcessFailed` 崩溃恢复与 `add_FrameNavigationStarting` 子帧保护、预加载脚本顶层同源校验与原生网络接口缓存、Bridge 20s 启动等待与带锁退避自愈、`LocalIpcServer` `shared_ptr` 防退出 UAF、`wheel-list` 后台线程与元信息缓存、DirectInput 与 `WatchedFile` 指数退避重试，并从运行时加载与打包中移除 5 个历史死 JS 文件。

@@ -21,7 +21,7 @@ def collect_files(root: Path, staged_runtime: Path, exclude_media: bool) -> list
         seen.add(rel_norm)
         entries.append((src, rel_norm))
 
-    # 1. Verify pinned LixingComponents 0.3.0 web assets via SHA-256
+    # 1. Verify pinned LixingComponents web assets via release.json SHA-256
     comp_dir = root / "src" / "vendor" / "lixing-components"
     comp_lock = json.loads((comp_dir / "release.json").read_text(encoding="utf-8"))
     for name, expected_sha in comp_lock["files"].items():
