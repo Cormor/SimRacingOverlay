@@ -26,12 +26,12 @@
    - **`v1.9.2` 及之后（原生单文件版）**：后续新版本可在管理窗「版本与更新」内直接验签、下载并通过 `--self-replace` 原位自动升级。
    - **`v1.9.0` / `v1.9.1`（早期原生单文件原型）**：尚未内置更新器与 `--self-replace`，请先退出旧版，手动下载 `SimRacingOverlay-1.9.2-x64.exe` 覆盖原文件，用户配置自动沿用。
    - **`v1.7.4`–`v1.8.2`（Electron Setup 安装版）**：检查更新时可验签通过并显示 `v1.9.2` 新版本提醒与跨版本日志，但因不再发布传统 `Setup.exe`，应用内不提供一键替换；请按提示打开发布页手动下载 `SimRacingOverlay-1.9.2-x64.exe`，先退出旧版（可按需在 Windows「已安装的应用」卸载旧 Setup），直接运行新单文件即可自动沿用全部配置、布局、盘面与组件。
-   - **`v1.5.0`–`v1.7.3`（更早 Electron 安装版）**：不支持 schema 2 签名清单，手动下载 `SimRacingOverlay-1.9.2-x64.exe`、退出旧版后直接运行即可迁移沿用配置。
+   - **`v1.5.0`–`v1.7.3`（更早 Electron 安装版）**：不支持 schema 2 签名清单，且该区间版本尚未启用 `%USERPROFILE%\.lixing\SimRacingOverlay` 共享配置目录；原生单文件版不会自动迁入旧安装目录配置。如需保留旧设置、布局、盘面与组件，请退出旧版后将旧安装目录内的 `settings.json`、`assets\layout.json`、`assets\wheel-packs\`、`assets\components\`、`runtime\desktop.json` 手动复制到 `%USERPROFILE%\.lixing\SimRacingOverlay\`（或先覆盖安装 `v1.8.2` Setup 完成自动迁移），再运行 `SimRacingOverlay-1.9.2-x64.exe`。
 2. 启动后默认打开管理窗口，日常也可通过系统托盘单击打开管理窗口，右键菜单控制 HUD 显隐、布局编辑或退出叠加程序。关闭管理窗口后，HUD 和采集服务继续在后台运行。
 3. 在「设备输入」里确认方向盘、踏板与手刹读数；需要绑定时可学习对应轴行程，并按轴勾选「反向」修正极性，采用后点击保存设备设置。方向盘、踏板和手刹可以来自不同的 DirectInput 设备。
 4. 按默认快捷键 **Ctrl+Alt+M** 进入或完成布局编辑。拖动、右下角等比缩放或旋转组件，可按需调整显示器、显隐和透明度。「显示与连接」可修改或取消布局编辑、HUD 显隐和重置 G 峰值的快捷键，也可配置 VR、Forza Horizon 6 与复制 OBS 浏览器源地址。
 
-安装版和便携版共用 `%USERPROFILE%\.lixing\SimRacingOverlay`。首次使用共享目录时，旧设置、校准、布局、盘面和组件会迁入，已有共享配置优先。使用中的桌面 HUD 和 OBS 输出可独立显示。 [Windows 安装说明](docs/INSTALL.md)
+安装版（`v1.7.4+`）和原生单文件版共用 `%USERPROFILE%\.lixing\SimRacingOverlay`。旧版 `v1.7.4`–`v1.8.2` 的安装器首次使用共享目录时会自动迁入旧配置；原生单文件版仅读取并在缺失时初始化默认配置，不会自动扫描迁入 `v1.5.0`–`v1.7.3` 安装目录。使用中的桌面 HUD 和 OBS 输出可独立显示。 [Windows 安装说明](docs/INSTALL.md)
 
 ## HUD 与盘面
 

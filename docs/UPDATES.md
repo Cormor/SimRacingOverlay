@@ -11,7 +11,7 @@
 - **`v1.9.2` 及之后（原生单文件免安装版）**：正式 Release 提供 `SimRacingOverlay-<版本>-x64.exe`、`SHA256SUMS.txt`、`lixing-update-manifest.json`、`lixing-update-manifest.sig` 与 `release-certificate.cer`。程序目录无 `runtime\installed-app.json` 时，更新器优先匹配清单中的 `kind: "portable"` 资产，退出前预检当前目录写权限，通过 `--self-replace` 完成原位原子替换与重启（失败时回写 `install-state.json` 并重新拉起原程序）。
 - **`v1.9.0` / `v1.9.1`（早期原生单文件原型）**：尚未内置更新器与 `--self-replace`，请先退出旧版，手动下载 `SimRacingOverlay-1.9.2-x64.exe` 覆盖原文件。
 - **`v1.7.4`–`v1.8.2`（Electron Setup 安装版）**：检查更新时能验签通过并显示新版本提醒与跨版本日志，但因不再发布传统 `Setup.exe`，应用内 `canSetup` 为 `false`（不自动替换）；请按提示手动下载单文件版，退出旧版后直接运行（可按需卸载旧 Setup），配置自动共用保留。
-- **`v1.5.0`–`v1.7.3`（更早 Electron 安装版）**：不支持 schema 2 签名清单，手动下载单文件版、退出旧版后直接运行即可迁移沿用配置。
+- **`v1.5.0`–`v1.7.3`（更早 Electron 安装版）**：不支持 schema 2 签名清单，且尚未启用 `%USERPROFILE%\.lixing\SimRacingOverlay` 共享目录；原生单文件版不会自动迁入旧安装目录配置。如需保留旧数据，请退出旧版后先将旧安装目录内的 `settings.json`、`assets\layout.json`、`assets\wheel-packs\`、`assets\components\`、`runtime\desktop.json` 手动复制到 `%USERPROFILE%\.lixing\SimRacingOverlay\`（或先覆盖安装 `v1.8.2` Setup 完成自动迁移），再运行单文件版。
 
 ## 完整更新
 
