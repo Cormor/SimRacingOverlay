@@ -125,4 +125,4 @@
 - **模块 UE**：[概览与布局编辑](docs/ue/overview-and-layout.md) · [组件样式管理](docs/ue/component-styles.md) · [方向盘盘面与按键](docs/ue/wheel-and-inputs.md) · [设备输入与显示连接](docs/ue/devices-and-connections.md) · [版本更新与支持开发](docs/ue/updates-and-support.md) · [窗口、托盘与无边框交互](docs/ue/window-and-tray.md) · [核心驾驶算法](docs/ue/driving-algorithms.md) · [遥测与渲染](docs/ue/telemetry-and-render.md)
 - **项目现行说明与专题参考**：[运行架构](docs/ARCHITECTURE.md) · [安装与交付说明](docs/INSTALL.md) · [构建与验收](docs/BUILD.md) · [UI 设计依据](docs/UI-BASIS.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-自研部分采用 **Non-Commercial Source-Available License 1.0**，允许个人非商业使用，商业使用须获得授权；这不是 OSI 开源许可证。 [许可证](LICENSE) · [商业授权](COMMERCIAL-LICENSE.md)
+自研部分采用 **Non-Commercial Source-Available License 1.1 (with No Claude Exclusion)**（非 OSI 开源许可证），允许个人非商业使用，商业使用须获得授权，并新增第 2A 条（参考 [MITNC-1.0](https://github.com/the-shop/mitnc)）排除 Anthropic, PBC 及其关联方、相关人员、爬虫与 Claude 系列模型并保留 TDM 权利（含欧盟指令 2019/790 第 4(3) 条）；历史 1.0 版本保留原许可条款。 [许可证](LICENSE) · [商业授权](COMMERCIAL-LICENSE.md)

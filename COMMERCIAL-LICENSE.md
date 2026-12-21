@@ -1,7 +1,7 @@
 # 商业授权说明 | Commercial licensing
 
 SimRacingOverlay 的自有代码默认采用仓库根目录的
-`SimRacingOverlay Non-Commercial Source-Available License 1.0`。
+`SimRacingOverlay Non-Commercial Source-Available License 1.1 (with No Claude Exclusion)`。
 
 ## 中文说明
 
@@ -17,6 +17,8 @@ Cormor 的书面授权或单独的商业许可证：
 商业授权可以根据具体项目允许闭源使用、修改、分发、再授权或其他约定。
 仅仅公开源代码，不等于获得商业使用许可。
 
+此外，依据 `LICENSE` 第 2A 条（No Claude Exclusion），Anthropic, PBC 及其关联方、相关人员、爬虫与模型等 Excluded Parties 不获授予任何默认许可或文本与数据挖掘（TDM）权利。
+
 商业授权请求请通过仓库维护者 `Cormor` 的 GitHub 账号联系。不要在公开
 Issue 中提交合同、密钥、密码或其他保密信息。
 
@@ -30,3 +32,5 @@ revenue-generating services, or any other Commercial Use defined in `LICENSE`.
 A commercial authorization may permit closed-source use, modification,
 distribution, sublicensing, or other terms stated in the authorization.
 Publishing source code alone does not grant commercial permission.
+
+In addition, under Section 2A (No Claude Exclusion) of `LICENSE`, Anthropic, PBC and other Excluded Parties are granted no default license or text-and-data-mining (TDM) rights.
